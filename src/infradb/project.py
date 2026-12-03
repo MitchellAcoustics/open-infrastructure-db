@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -399,3 +400,17 @@ def status(root: Path) -> list[TableStatus]:
             )
         )
     return rows
+
+
+def tidied_columns(portal: str, dataset: str) -> list[tuple[str, list[dict]]]:
+    """When run inside a project that has tidied the dataset: its table and column records."""
+    try:
+        root = find_root()
+    except ProjectError:
+        return []
+    found = []
+    for table, entry in load_map(root).items():
+        schema = schema_path(root, table)
+        if (entry.portal, entry.dataset) == (portal, dataset) and schema.exists():
+            found.append((table, json.loads(schema.read_text(encoding="utf-8"))["columns"]))
+    return found

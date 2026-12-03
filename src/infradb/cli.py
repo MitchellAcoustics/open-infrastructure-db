@@ -176,6 +176,10 @@ def show(
             )
     else:
         typer.echo("Not in the archive on this machine.")
+    for name, columns in project.tidied_columns(entry.portal, entry.dataset_id):
+        typer.echo(f"Columns of table {name} in this project (published name -> stored name):")
+        for column in columns:
+            typer.echo(f"  {column['published']} -> {column['name']} ({column['stored_type']})")
 
 
 @app.command()
@@ -227,3 +231,59 @@ def tidy(table: str = typer.Argument(..., help="Table name in infradb.yaml.")) -
 def write_database() -> None:
     """Load the tidied tables into the database. Run by the pipeline's build stage."""
     project.write_database(project.find_root())
+
+
+@app.command()
+def add(
+    ref: str = typer.Argument(..., help="<portal>/<dataset>, as shown by search."),
+    table: str = typer.Option(None, "--as", help="Table name to use instead of the default."),
+) -> None:
+    """Download a dataset, pin its version and build it into the project database."""
+    root = project.find_root()
+    name = project.add(root, ref, table)
+    typer.echo(f"Added {ref} as table {name}")
+    _to_commit(root)
+
+
+@app.command()
+def refresh(
+    table: str = typer.Argument(None, help="Table to refresh. All tables when omitted."),
+) -> None:
+    """Take newer data from the portals, when there is any and it validates."""
+    root = project.find_root()
+    outcomes = project.refresh(root, table)
+    for outcome in outcomes:
+        typer.echo(f"{outcome.table}: {outcome.result} ({outcome.detail})")
+    _to_commit(root)
+    if any(outcome.result == "failed" for outcome in outcomes):
+        raise typer.Exit(1)
+
+
+@app.command()
+def remove(table: str = typer.Argument(..., help="Table to remove from the project.")) -> None:
+    """Remove a dataset from the project and rebuild the database without it."""
+    root = project.find_root()
+    project.remove(root, table)
+    typer.echo(f"Removed table {table}")
+    _to_commit(root)
+
+
+@app.command()
+def status() -> None:
+    """Show each table's pinned version, and whether it is committed and archived here."""
+    root = project.find_root()
+    rows = [
+        [
+            item.table,
+            item.ref,
+            f"{item.retrieved:%Y-%m-%d}",
+            item.checksum[:12],
+            item.pointer,
+            "yes" if item.archived else "no: run infradb restore",
+        ]
+        for item in project.status(root)
+    ]
+    if not rows:
+        typer.echo("No datasets yet. Add one with: infradb add <portal>/<dataset>")
+        return
+    typer.echo(_table(["TABLE", "DATASET", "RETRIEVED", "CHECKSUM", "POINTER", "ARCHIVED"], rows))
