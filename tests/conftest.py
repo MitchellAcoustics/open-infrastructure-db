@@ -81,15 +81,19 @@ def fake_hub(monkeypatch):
 
 
 @pytest.fixture
-def make_project(tmp_path):
-    """Create empty DVC projects inside git repositories."""
-    import subprocess
+def make_project(tmp_path, monkeypatch):
+    """Create projects with `infradb init`, without resolving dependencies over the network."""
+    from infradb import __version__, project
+
+    def stub_lock(root):
+        lock = f'version = 1\n\n[[package]]\nname = "infradb"\nversion = "{__version__}"\n'
+        (root / "uv.lock").write_text(lock)
+
+    monkeypatch.setattr(project, "lock_dependencies", stub_lock)
 
     def make(name="project"):
         root = tmp_path / name
-        root.mkdir()
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        dvc.init(root)
+        project.init(root)
         return root
 
     return make

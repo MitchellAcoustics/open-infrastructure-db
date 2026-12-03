@@ -83,10 +83,10 @@ def get_key(portal_name: str) -> str | None:
 # Projects ---------------------------------------------------------------
 
 
-def init(root: Path) -> None:
+def init(root: Path, subdir: bool = False) -> None:
     """Make `root` a DVC project that keeps its data in this machine's shared cache."""
     if not (root / ".dvc").exists():
-        run("init", "--quiet", cwd=root)
+        run("init", "--quiet", *(["--subdir"] if subdir else []), cwd=root)
     use_machine_cache(root)
 
 
@@ -144,3 +144,9 @@ def checkout(root: Path, *raws: Path) -> None:
 def remove(root: Path, raw: Path) -> None:
     """Stop tracking an original and delete its working copy."""
     run("remove", "--outs", str(pointer_path(raw).relative_to(root)), cwd=root)
+
+
+def repro(root: Path, *stages: str, force: bool = False, single: bool = False) -> None:
+    """Run pipeline stages whose inputs changed, or regardless when forced."""
+    flags = (["--force"] if force else []) + (["--single-item"] if single else [])
+    run("repro", *flags, *stages, cwd=root)

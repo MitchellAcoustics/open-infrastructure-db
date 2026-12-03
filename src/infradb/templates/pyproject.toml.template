@@ -1,0 +1,10 @@
+[project]
+name = "{name}"
+version = "0.1.0"
+description = "Pinned infrastructure datasets, built into one DuckDB database by infradb."
+requires-python = ">=3.13"
+dependencies = ["{requirement}"]
+
+[tool.uv]
+package = false
+{sources}

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import typer
 from typer.core import TyperGroup
 
-from infradb import __version__, catalogue, dvc, settings
+from infradb import __version__, catalogue, dvc, project, settings
 from infradb.errors import InfradbError
 
 
@@ -175,3 +176,54 @@ def show(
             )
     else:
         typer.echo("Not in the archive on this machine.")
+
+
+@app.command()
+def init(
+    directory: Path = typer.Argument(..., help="Directory to create the project in."),
+    tool_source: str = typer.Option(
+        None,
+        "--tool-source",
+        help="Path or git URL to install infradb from, instead of the PyPI release.",
+    ),
+) -> None:
+    """Create a project: a git repository that pins datasets and builds one database."""
+    project.init(directory, tool_source)
+    typer.echo(f"Created project in {directory}")
+    typer.echo("Next: cd into it, then run: uv run infradb add <portal>/<dataset>")
+    _to_commit(directory.resolve())
+
+
+def _to_commit(root: Path) -> None:
+    """End a command by listing the files it left for the analyst to commit."""
+    import subprocess
+
+    changed = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all", "."],
+        cwd=root, capture_output=True, text=True, check=True,
+    ).stdout.splitlines()  # fmt: skip
+    if changed:
+        typer.echo("Files to commit:")
+        for line in changed:
+            typer.echo(f"  {line[3:]}")
+
+
+@app.command()
+def build() -> None:
+    """Rebuild the project database from the pinned originals."""
+    root = project.find_root()
+    project.build(root)
+    typer.echo(f"Built {root / project.DATABASE}")
+    _to_commit(root)
+
+
+@app.command()
+def tidy(table: str = typer.Argument(..., help="Table name in infradb.yaml.")) -> None:
+    """Tidy one dataset's original into its Parquet file. Run by the pipeline."""
+    project.tidy_table(project.find_root(), table)
+
+
+@app.command("write-database", hidden=True)
+def write_database() -> None:
+    """Load the tidied tables into the database. Run by the pipeline's build stage."""
+    project.write_database(project.find_root())

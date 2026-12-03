@@ -1,0 +1,25 @@
+# Written by `infradb init`. One tidy stage per dataset in infradb.yaml, then the database build.
+vars:
+  - infradb.yaml
+
+stages:
+  tidy:
+    foreach: ${datasets}
+    do:
+      cmd: infradb tidy ${key}
+      deps:
+        - ${item.raw}
+        - uv.lock
+      params:
+        - infradb.yaml:
+            - datasets.${key}
+      outs:
+        - data/tidy/${key}.parquet
+        - data/tidy/${key}.schema.json:
+            cache: false
+
+  build:
+    cmd: infradb write-database
+    params:
+      - infradb.yaml:
+          - datasets
