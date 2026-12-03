@@ -56,6 +56,7 @@ The dominant costs are version tracking and discovery, not the querying itself.
 - **Access follows the analyst's key, not a fixed open-only rule.** Datasets a company shares under agreement are catalogued with the portal's own classification and can be added by anyone whose key has access. (session-settled: user-directed — chosen over listing restricted datasets as not addable: analysts who have been granted access can already download that data with their key.) Governs R3, R4, R16, R18.
 
 - **Versions are pinned by per-dataset pointer files in git, and originals are archived in a shared DVC cache.** This replaces the single lock file and a purpose-built archive. (session-settled: user-directed — chosen over a single lock file with a purpose-built archive: testing showed DVC already provides content-addressed storage, one shared cache per machine, pins that live in git history, and sharing.) Governs R6, R13, R14, R20, R21.
+- **Restricted datasets reach the shared location only on explicit request.** (session-settled: user-directed — chosen over pushing everything and over never pushing restricted data: a colleague without access under a sharing agreement must not receive that data by default.) Governs R21.
 - **Sharing archived originals between colleagues is in the first release.** (session-settled: user-approved — chosen over keeping sharing deferred: a DVC remote provides it at almost no extra cost once DVC holds the archive.) Governs R21.
 
 <!-- ce-section: work-relationships -->
@@ -109,7 +110,7 @@ The breakdown below is the current understanding, not a committed roadmap.
 - R14. Given a project's pointer files, the tool rebuilds the project's database to those exact versions, matching on checksum from the machine's archive, the team's shared location or a fresh download, and otherwise fails naming the datasets it could not restore and leaves the existing database unchanged.
 - R19. Each project has its own database, so adding, refreshing or restoring in one project never changes another project's tables.
 - R20. All projects on a machine draw from one shared archive, so a version is downloaded and stored once.
-- R21. An analyst can push a project's archived originals to a shared location the team configures, and a restore on another machine uses that location.
+- R21. An analyst can push a project's archived originals to a shared location the team configures, and a restore on another machine uses that location. Originals of datasets a portal classifies as restricted are pushed only when the analyst explicitly asks.
 
 **Operation and coverage**
 
@@ -164,6 +165,7 @@ flowchart TB
 - AE9. **Covers R18.** Given a dataset whose catalogue entry reports 72,750 records and an analyst whose key is missing, when the portal returns a successful but empty file, then the add fails naming the dataset and the missing key, and nothing is archived.
 - AE10. **Covers R3, R4.** Given a Cadent dataset classified as Shared, when an analyst whose key has been granted access adds it, then it loads like any other dataset; when an analyst without access tries, the add fails naming the dataset.
 - AE12. **Covers R21.** Given an analyst pushed a project's originals to the team's shared location and the portal has since changed the dataset, when a colleague with an empty archive restores the project, then the pinned version comes from the shared location and the restore succeeds.
+- AE13. **Covers R21.** Given a project holding one open dataset and one Cadent dataset classified as Shared, when the analyst pushes without asking for restricted data, then only the open original is uploaded, and a colleague's restore names the Shared dataset as needing their own key.
 - AE11. **Covers R11.** Given an asset identifier column whose values have leading zeros, when the dataset is added, then the column stays as text and the values are unchanged.
 
 ### Success Criteria
@@ -295,7 +297,7 @@ Commands and what they change:
 | `infradb remove <table>` | Drops a dataset from the project and its database |
 | `infradb status` | Lists each table's pinned version, uncommitted pins and missing originals |
 | `infradb restore` | Rebuilds the database from the pointer files (F3) |
-| `infradb remote set` / `infradb push` | Configures and fills the team's shared location (R21) |
+| `infradb remote set` / `infradb push [--include-restricted]` | Configures and fills the team's shared location (R21) |
 | `infradb keys set <portal>` | Stores a key on the machine |
 
 ### Output Structure
@@ -548,7 +550,7 @@ project.duckdb
 - **Requirements:** R14, R21
 - **Dependencies:** U9
 - **Files:** `src/infradb/restore.py`, `src/infradb/cli.py`, `tests/test_restore.py`
-- **Approach:** `restore` configures the shared cache if the clone lacks it, then follows KTD15. A fresh download repeats the format and export parameters recorded in the pointer file's `meta` block. When the pointer's tool version differs from the installed one, `restore` prints a warning. `remote set <url-or-path>` writes the DVC remote to the project's committed config, and refuses a URL that embeds a username, password or token, naming DVC's git-ignored local config for remote credentials. `push` uploads the originals of the current pointer files.
+- **Approach:** `restore` configures the shared cache if the clone lacks it, then follows KTD15. A fresh download repeats the format and export parameters recorded in the pointer file's `meta` block. When the pointer's tool version differs from the installed one, `restore` prints a warning. `remote set <url-or-path>` writes the DVC remote to the project's committed config, and refuses a URL that embeds a username, password or token, naming DVC's git-ignored local config for remote credentials. `push` uploads the originals of the current pointer files, skipping any whose recorded access classification is not open unless `--include-restricted` is given, and lists what it skipped. When a restore cannot find a restricted original and the analyst's key cannot download it, the failure says the dataset needs the analyst's own access.
 - **Test scenarios:**
   - A clone on a machine whose cache holds every pinned version restores with no network request. Covers F3.
   - A clone with an empty cache and a remote holding the versions restores from the remote. Covers AE12.
@@ -556,6 +558,8 @@ project.duckdb
   - With one version unavailable everywhere and the portal serving different data, restore fails naming that dataset, builds nothing and leaves an existing database untouched. Covers AE3.
   - With two versions unavailable, both are named in one failure.
   - Checking out an earlier commit and restoring yields that commit's versions.
+  - A plain `push` uploads the open original and skips the `Shared` one, naming it. With `--include-restricted` both are uploaded. Covers AE13.
+  - A restore missing a `Shared` original, with a key that lacks access, fails naming the dataset and the access it needs. Covers AE13.
   - `push` with no remote configured fails naming `remote set`.
   - `remote set` with a URL containing a password is refused and nothing is written.
 - **Verification:** Restore tests pass with a local directory as the DVC remote.
@@ -566,7 +570,7 @@ project.duckdb
 - **Requirements:** R15, R16, R17
 - **Dependencies:** U4, U10
 - **Files:** `src/infradb/portals.yaml`, `src/infradb/defaults.yaml`, `README.md`, `tests/test_defaults.py`, `tests/test_end_to_end.py`
-- **Approach:** Select each company's defaults from the live catalogue by the rule in KTD12 and list them in `defaults.yaml`. Anglian Water's are the company boundary, sewerage catchment and storm overflow datasets. `add --defaults <company>` adds each one and reports per-dataset outcomes without stopping at the first failure. The README covers installation, obtaining and storing keys, running project commands with `uv run`, the commands, how pins and commits relate, attaching the project database read-only from an analyst's own database, sharing through a remote, and adding a company through configuration.
+- **Approach:** Select each company's defaults from the live catalogue by the rule in KTD12 and list them in `defaults.yaml`. Anglian Water's are the company boundary, sewerage catchment and storm overflow datasets. `add --defaults <company>` adds each one and reports per-dataset outcomes without stopping at the first failure. The README covers installation, obtaining and storing keys, running project commands with `uv run`, the commands, how pins and commits relate, attaching the project database read-only from an analyst's own database, sharing through a remote and who may read it, and adding a company through configuration.
 - **Test scenarios:**
   - Every identifier in `defaults.yaml` exists in the recorded catalogue for its portal.
   - No Cadent default is a per-local-authority dataset.
@@ -602,7 +606,7 @@ The first check is a gate on U3 and must pass. A failure of either of the other 
 
 - Every unit's test scenarios exist as tests and pass under `uv run pytest`.
 - Lint, format and type gates pass in CI on the branch.
-- AE1 to AE12 are each covered by a named test.
+- AE1 to AE13 are each covered by a named test.
 - The live portal tests have passed once against all four companies.
 - The keyed checks have been run, and each has passed or is recorded in the README.
 - The README takes a new user from a fresh clone to a query across two companies' tables.
