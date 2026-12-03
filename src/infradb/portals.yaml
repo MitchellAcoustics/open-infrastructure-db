@@ -1,0 +1,52 @@
+# Portals covered by infradb. A file of the same shape at
+# <user config dir>/infradb/portals.yaml adds or overrides entries.
+portals:
+  ukpn:
+    type: opendatasoft
+    url: https://ukpowernetworks.opendatasoft.com
+    company: UK Power Networks
+    sector: electricity
+    formats: [parquet, shp, geojson, csv]
+  spen:
+    type: opendatasoft
+    url: https://spenergynetworks.opendatasoft.com
+    company: SP Energy Networks
+    sector: electricity
+    formats: [parquet, shp, geojson, csv]
+  cadent:
+    type: opendatasoft
+    url: https://cadentgas.opendatasoft.com
+    company: Cadent
+    sector: gas
+    formats: [parquet, shp, geojson, csv]
+    # Cadent publishes no single access field; it shows in the licence and theme.
+    access_rules:
+      - value: Shared
+        licence_contains: Data Sharing Agreement
+      - value: Shared
+        theme_contains: Shared
+      - value: Open
+  stream:
+    type: arcgis_hub
+    url: https://www.streamwaterdata.co.uk
+    sector: water
+    formats: [geojson, csv]
+    companies:
+      - {name: Anglian Water, match: [anglian]}
+      - {name: Affinity Water, match: [affinity]}
+      - {name: Bristol Water, match: [bristol]}
+      - {name: Cambridge Water, match: [cambridge water]}
+      - {name: Dŵr Cymru Welsh Water, match: [welsh water, dwr cymru, dŵr cymru]}
+      - {name: Hafren Dyfrdwy, match: [hafren]}
+      - {name: Northumbrian Water, match: [northumbrian, essex & suffolk, essex and suffolk]}
+      - {name: Portsmouth Water, match: [portsmouth]}
+      - {name: SES Water, match: [ses water, sutton and east surrey]}
+      - {name: Severn Trent, match: [severn trent]}
+      - {name: South East Water, match: [south east water]}
+      - {name: South Staffs Water, match: [south staff]}
+      - {name: South West Water, match: [south west water]}
+      - {name: Southern Water, match: [southern water]}
+      - {name: Thames Water, match: [thames]}
+      - {name: United Utilities, match: [united utilities]}
+      - {name: Wessex Water, match: [wessex]}
+      - {name: Yorkshire Water, match: [yorkshire]}

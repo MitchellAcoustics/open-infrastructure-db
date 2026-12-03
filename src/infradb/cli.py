@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import typer
 
-from infradb import __version__
+from infradb import __version__, dvc, settings
 
 app = typer.Typer(
     help="Find, download and version open data from UK infrastructure companies.",
@@ -32,3 +32,12 @@ def main(
     ),
 ) -> None:
     pass
+
+
+@keys_app.command("set")
+def keys_set(portal: str = typer.Argument(..., help="Portal name, for example ukpn.")) -> None:
+    """Store an API key for a portal in DVC's user-level config on this machine."""
+    target = settings.get_portal(portal)
+    key = typer.prompt(f"API key for {target.name} ({target.host})", hide_input=True)
+    dvc.set_key(target, key.strip())
+    typer.echo(f"Key for {target.name} stored in {dvc.user_config_path()}")
