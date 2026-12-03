@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -62,6 +63,8 @@ class FakeOpendatasoft(FakeServer):
         self.files: dict[tuple[str, str], bytes] = {}
         self.formats = ["csv", "json", "geojson", "parquet", "shp", "xlsx"]
         self.keyed: dict[str, str] = {}  # dataset id -> key that unlocks its data
+        # dataset id -> record counts to report on the next requests, before the true one
+        self.wrong_counts: dict[str, list[int]] = {}
         self.status: int | None = None  # force every response to this status
         self.status_headers: dict[str, str] = {}
 
@@ -88,7 +91,10 @@ class FakeOpendatasoft(FakeServer):
         if dataset_id not in self.datasets:
             return 404, {}, b""
         if len(parts) == 1:
-            return self.json(self.datasets[dataset_id])
+            record = copy.deepcopy(self.datasets[dataset_id])
+            if self.wrong_counts.get(dataset_id):
+                record["metas"]["default"]["records_count"] = self.wrong_counts[dataset_id].pop(0)
+            return self.json(record)
         if parts[1] == "exports" and len(parts) == 2:
             links = [{"rel": "self", "href": ""}] + [
                 {"rel": fmt, "href": ""} for fmt in self.formats
@@ -118,6 +124,7 @@ class FakeArcgisHub(FakeServer):
         self.features: dict[tuple[str, int], list[dict]] = {}
         self.files: dict[str, bytes] = {}
         self.max_page = 2000
+        self.break_at: int | None = None  # fail feature queries from this offset on
 
     def add_service(self, item_id: str, title: str, layers: list[dict], **props) -> None:
         name = f"svc{len(self.layers)}"
@@ -192,6 +199,8 @@ class FakeArcgisHub(FakeServer):
             if query.get("orderByFields") != ["FID"] or query.get("outSR") != ["27700"]:
                 return self.json({"error": {"code": 400, "details": ["invalid parameters"]}})
             offset = int(query.get("resultOffset", ["0"])[0])
+            if self.break_at is not None and offset >= self.break_at:
+                return 500, {}, b""
             size = min(int(query.get("resultRecordCount", ["2000"])[0]), self.max_page)
             page = features[offset : offset + size]
             payload = {"type": "FeatureCollection", "features": page}

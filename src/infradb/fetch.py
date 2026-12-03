@@ -1,0 +1,157 @@
+"""Download one dataset into a project, validate it and pin it, or change nothing."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import duckdb
+from pydantic import BaseModel
+
+from infradb import __version__, catalogue, checks, dvc, readers, settings
+from infradb.connectors import connector_for
+from infradb.connectors.base import Connector, DatasetState, FetchPlan
+from infradb.errors import InfradbError
+
+
+class FetchError(InfradbError):
+    """A dataset could not be downloaded and validated."""
+
+
+class Fetched(BaseModel):
+    raw: Path
+    checksum: str
+    meta: dict
+    # False when the portal served the bytes that were already pinned.
+    changed: bool
+
+
+def raw_path(root: Path, portal: str, dataset_id: str, extension: str) -> Path:
+    return root / "data" / "raw" / portal / f"{dataset_id.replace('/', '-')}.{extension}"
+
+
+def fetch(
+    root: Path,
+    portal_name: str,
+    dataset_id: str,
+    *,
+    company: str,
+    licence: str | None,
+    access: str,
+    expect_checksum: str | None = None,
+) -> Fetched:
+    """Bring a dataset's current data into the project as a validated, pinned original.
+
+    On any failure the project is left exactly as it was. With `expect_checksum`, data that
+    differs from that pin counts as a failure.
+    """
+    portal = settings.get_portal(portal_name)
+    connector = connector_for(portal)
+    ref = f"{portal_name}/{dataset_id}"
+    plan = connector.fetch_plan(dataset_id)
+    raw = raw_path(root, portal_name, dataset_id, plan.extension)
+    pointer = dvc.pointer_path(raw)
+    before = pointer.read_text(encoding="utf-8") if pointer.exists() else None
+    pinned = dvc.checksum(raw) if before else None
+    try:
+        state = _download_valid(root, connector, dataset_id, plan, raw)
+        found = dvc.checksum(raw)
+        if expect_checksum and found != expect_checksum:
+            raise FetchError(
+                f"Dataset '{ref}' on the portal no longer matches the pinned version "
+                f"(checksum {expect_checksum})."
+            )
+    except Exception:
+        _roll_back(root, raw, before, pinned)
+        raise
+    retrieved = datetime.now(UTC)
+    if before and found == pinned:
+        # Same bytes as the pin: the pointer file must not change.
+        pointer.write_text(before, encoding="utf-8")
+        meta = dvc.read_pointer(raw)["meta"]
+    else:
+        meta = {
+            "portal": portal_name,
+            "dataset": dataset_id,
+            "company": company,
+            "format": plan.format,
+            "method": plan.method,
+            "source_crs": plan.source_crs,
+            "retrieved": retrieved.isoformat(timespec="seconds"),
+            "records_count": state.records_count,
+            "portal_stamp": state.stamp,
+            "licence": licence,
+            "access": access,
+            "tool_version": __version__,
+        }
+        dvc.write_meta(raw, meta)
+    catalogue.record_version(
+        portal_name, dataset_id, found, plan.format, state.records_count, retrieved, state.stamp
+    )
+    return Fetched(raw=raw, checksum=found, meta=meta, changed=found != pinned)
+
+
+def _download_valid(
+    root: Path, connector: Connector, dataset_id: str, plan: FetchPlan, raw: Path
+) -> DatasetState:
+    """Download and check the row count against the portal's, retrying once on a mismatch."""
+    portal = connector.portal
+    ref = f"{portal.name}/{dataset_id}"
+    for attempt in (1, 2):
+        state = connector.state(dataset_id)
+        if plan.method == "import":
+            dvc.import_url(root, portal, plan.source, raw)
+        else:
+            _download_and_add(root, connector, dataset_id, plan, raw)
+        try:
+            rows = readers.count_rows(raw, plan.format)
+        except duckdb.Error:
+            rows = 0
+        if rows == 0 and (state.records_count or plan.method == "import"):
+            raise FetchError(
+                f"Portal '{portal.name}' returned no data for '{ref}', which it lists with "
+                f"{state.records_count} records. The API key is probably missing or lacks "
+                f"access to this dataset. Set one with: infradb keys set {portal.name}"
+            )
+        try:
+            checks.row_count(ref, rows, state.records_count)
+        except checks.CheckError:
+            if attempt == 2:
+                raise
+            continue
+        return state
+    raise AssertionError("unreachable")
+
+
+def _download_and_add(
+    root: Path, connector: Connector, dataset_id: str, plan: FetchPlan, raw: Path
+) -> None:
+    # Written beside DVC's own temporary files, then moved into place in one step.
+    partial = root / ".dvc" / "tmp" / f"infradb-{raw.name}"
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        connector.download(dataset_id, plan, partial)
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        partial.replace(raw)
+    finally:
+        partial.unlink(missing_ok=True)
+    dvc.add(root, raw)
+
+
+def _roll_back(root: Path, raw: Path, before: str | None, pinned: str | None) -> None:
+    """Undo a failed download: earlier pointer and file back, new file and cache object gone."""
+    pointer = dvc.pointer_path(raw)
+    failed = dvc.checksum(raw) if pointer.exists() else None
+    if before:
+        pointer.write_text(before, encoding="utf-8")
+        try:
+            dvc.checkout(root, raw)
+        except dvc.DvcError:
+            # The pinned version is not in the archive, so there was no file to bring back.
+            raw.unlink(missing_ok=True)
+    elif pointer.exists():
+        dvc.remove(root, raw)
+    else:
+        raw.unlink(missing_ok=True)
+    if failed and failed != pinned:
+        dvc.cache_object(failed).unlink(missing_ok=True)

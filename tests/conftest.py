@@ -78,3 +78,18 @@ def fake_hub(monkeypatch):
     path.write_text(existing + f"  stream: {json_dumps(entry)}\n")
     yield server
     server.close()
+
+
+@pytest.fixture
+def make_project(tmp_path):
+    """Create empty DVC projects inside git repositories."""
+    import subprocess
+
+    def make(name="project"):
+        root = tmp_path / name
+        root.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        dvc.init(root)
+        return root
+
+    return make

@@ -9,7 +9,9 @@ from functools import cache
 from pathlib import Path
 
 import platformdirs
+import yaml
 
+from infradb import settings
 from infradb.errors import InfradbError
 from infradb.settings import Portal
 
@@ -76,3 +78,69 @@ def get_key(portal_name: str) -> str | None:
     if result.returncode != 0 or not value.startswith(KEY_PREFIX):
         return None
     return value[len(KEY_PREFIX) :]
+
+
+# Projects ---------------------------------------------------------------
+
+
+def init(root: Path) -> None:
+    """Make `root` a DVC project that keeps its data in this machine's shared cache."""
+    if not (root / ".dvc").exists():
+        run("init", "--quiet", cwd=root)
+    use_machine_cache(root)
+
+
+def use_machine_cache(root: Path) -> None:
+    settings.cache_dir().mkdir(parents=True, exist_ok=True)
+    run("config", "--local", "cache.dir", str(settings.cache_dir()), cwd=root)
+    run("config", "--local", "cache.type", "reflink,hardlink,copy", cwd=root)
+
+
+def pointer_path(raw: Path) -> Path:
+    return raw.with_name(raw.name + ".dvc")
+
+
+def read_pointer(raw: Path) -> dict:
+    return yaml.safe_load(pointer_path(raw).read_text(encoding="utf-8"))
+
+
+def checksum(raw: Path) -> str:
+    """The checksum a pointer file pins."""
+    return read_pointer(raw)["outs"][0]["md5"]
+
+
+def write_meta(raw: Path, meta: dict) -> None:
+    """Record provenance in the pointer file's `meta` block, which DVC preserves."""
+    pointer = read_pointer(raw)
+    pointer["meta"] = meta
+    pointer_path(raw).write_text(yaml.safe_dump(pointer, sort_keys=False), encoding="utf-8")
+
+
+def cache_object(md5: str) -> Path:
+    return settings.cache_dir() / "files" / "md5" / md5[:2] / md5[2:]
+
+
+def import_url(root: Path, portal: Portal, source: str, raw: Path) -> None:
+    """Have DVC download `source` from the portal, replacing any earlier version."""
+    remote = ensure_portal_remote(portal)
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    run(
+        "import-url", "--force", f"remote://{remote}/{source}", str(raw.relative_to(root)),
+        cwd=root, secret=get_key(portal.name),
+    )  # fmt: skip
+
+
+def add(root: Path, raw: Path) -> None:
+    run("add", str(raw.relative_to(root)), cwd=root)
+
+
+def checkout(root: Path, *raws: Path) -> None:
+    """Put the pinned version of each original back in the working tree."""
+    if raws:
+        targets = [str(pointer_path(raw).relative_to(root)) for raw in raws]
+        run("checkout", "--force", *targets, cwd=root)
+
+
+def remove(root: Path, raw: Path) -> None:
+    """Stop tracking an original and delete its working copy."""
+    run("remove", "--outs", str(pointer_path(raw).relative_to(root)), cwd=root)
