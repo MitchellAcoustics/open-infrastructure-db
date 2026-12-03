@@ -16,7 +16,6 @@ from infradb.errors import InfradbError
 from infradb.settings import Portal
 
 REMOTE_PREFIX = "infradb-"
-# The project remote that holds a team's shared originals.
 SHARED_REMOTE = "shared"
 KEY_PREFIX = "Apikey "
 
@@ -54,10 +53,15 @@ def remote_name(portal_name: str) -> str:
 
 def ensure_portal_remote(portal: Portal) -> str:
     """Make sure this machine's DVC config has a remote for the portal. Returns its name."""
-    name = remote_name(portal.name)
+    return _ensure_remote(portal.name, portal.url)
+
+
+@cache
+def _ensure_remote(portal_name: str, url: str) -> str:
+    name = remote_name(portal_name)
     current = run("config", "--global", f"remote.{name}.url", check=False).stdout.strip()
-    if current != portal.url:
-        run("remote", "add", "--global", "--force", name, portal.url)
+    if current != url:
+        run("remote", "add", "--global", "--force", name, url)
     return name
 
 
@@ -80,9 +84,6 @@ def get_key(portal_name: str) -> str | None:
     if result.returncode != 0 or not value.startswith(KEY_PREFIX):
         return None
     return value[len(KEY_PREFIX) :]
-
-
-# Projects ---------------------------------------------------------------
 
 
 def init(root: Path, subdir: bool = False) -> None:
@@ -109,6 +110,11 @@ def read_pointer(raw: Path) -> dict:
 def checksum(raw: Path) -> str:
     """The checksum a pointer file pins."""
     return read_pointer(raw)["outs"][0]["md5"]
+
+
+def meta(raw: Path) -> dict:
+    """The provenance block of a pointer file. Empty when the pointer has none."""
+    return read_pointer(raw).get("meta") or {}
 
 
 def write_meta(raw: Path, meta: dict) -> None:

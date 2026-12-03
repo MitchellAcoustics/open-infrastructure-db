@@ -15,7 +15,6 @@ from infradb import checks, readers
 from infradb.connectors.base import BNG
 from infradb.readers import identifier
 
-# Types a text column from a CSV may become, when every value survives the round trip.
 CSV_TYPES = ("BIGINT", "DOUBLE", "DATE")
 # Formats read through GDAL, which adds its own row-number column.
 GDAL_FORMATS = ("shp", "geojson", "geojsonl")
@@ -80,7 +79,6 @@ def _csv_conversion(
     filled, *rest = con.execute(f"SELECT count({col}), {counts} FROM {source}").fetchall()[0]
     if filled == 0:
         return None, "no values"
-    # Per type: how many values convert, and how many read the same afterwards.
     results = [(kind, rest[2 * n], rest[2 * n + 1]) for n, kind in enumerate(CSV_TYPES)]
     for kind, _, unchanged in results:
         if unchanged == filled:
@@ -111,6 +109,10 @@ def tidy_file(
     con = readers.connect()
     try:
         source = readers.source(raw, fmt)
+        if fmt != "parquet":
+            # Parsing text and GDAL formats is slow, and the steps below scan the data often.
+            con.execute(f"CREATE TEMP TABLE original AS SELECT * FROM {source}")
+            source = "original"
         described = con.execute(f"DESCRIBE SELECT * FROM {source}").fetchall()
         published = [
             (row[0], row[1])

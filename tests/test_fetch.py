@@ -48,7 +48,7 @@ def test_valid_download_is_archived_with_pointer_and_meta(fake_ods, make_project
 
 def catalogue_versions():
     with catalogue._open() as con:
-        return catalogue._versions(con, "ukpn", DATASET)
+        return catalogue._versions(con, "ukpn", DATASET)[("ukpn", DATASET)]
 
 
 def test_header_only_file_fails_naming_dataset_and_key_and_leaves_nothing(fake_ods, make_project):

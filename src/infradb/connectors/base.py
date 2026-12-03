@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 from infradb.errors import InfradbError
 from infradb.settings import Portal
 
-# File extension used for the archived original of each download format.
 EXTENSIONS = {
     "parquet": "parquet",
     "shp": "shp.zip",

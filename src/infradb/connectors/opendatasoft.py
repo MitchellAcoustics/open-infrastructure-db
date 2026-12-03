@@ -15,7 +15,7 @@ from infradb.connectors.base import (
     FetchPlan,
     choose_format,
 )
-from infradb.settings import NOT_CLASSIFIED, Portal
+from infradb.settings import NOT_CLASSIFIED, UNKNOWN_COMPANY, Portal
 
 API = "/api/explore/v2.1"
 PAGE = 100
@@ -98,7 +98,7 @@ class OpendatasoftConnector:
             formats=formats,
             records_count=meta.get("records_count"),
             updated=meta.get("data_processed") or meta.get("modified"),
-            company=self.portal.company or "unknown",
+            company=self.portal.company or UNKNOWN_COMPANY,
             sector=self.portal.sector,
             has_geometry=has_geometry,
             readable=record.get("data_visible"),

@@ -51,8 +51,11 @@ def tidied(
     missing = [column.published for column in columns if column.name not in stored]
     if missing:
         raise CheckError(f"Tidying '{ref}' lost published columns: {', '.join(missing)}.")
-    for name in PROVENANCE:
-        if after and one(f"SELECT count(*) FROM {table} WHERE {name} IS NULL"):
+    filled = con.execute(
+        f"SELECT {', '.join(f'count({name})' for name in PROVENANCE)} FROM {table}"
+    ).fetchall()[0]
+    for name, count in zip(PROVENANCE, filled, strict=True):
+        if count != after:
             raise CheckError(f"Tidying '{ref}' left provenance column {name} empty.")
     for name, kind in stored.items():
         if kind.startswith("GEOMETRY") and kind != f"GEOMETRY('{BNG}')":

@@ -15,12 +15,14 @@ class FakeServer:
 
     def __init__(self) -> None:
         self.requests: list[str] = []
+        self.request_headers: list[dict[str, str]] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
                 parsed = urlparse(self.path)
                 outer.requests.append(self.path)
+                outer.request_headers.append(dict(self.headers))
                 status, headers, body = outer.handle(
                     parsed.path, parse_qs(parsed.query), dict(self.headers)
                 )

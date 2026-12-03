@@ -76,8 +76,7 @@ def _search_text(entry: CatalogueEntry) -> str:
 
 def refresh(portal_names: list[str] | None = None) -> list[Listing]:
     """List each portal again. A portal that fails keeps the entries it had."""
-    portals = settings.load_portals()
-    names = portal_names or sorted(portals)
+    names = portal_names or sorted(settings.load_portals())
     outcomes = []
     for name in names:
         portal = settings.get_portal(name)
@@ -92,7 +91,7 @@ def refresh(portal_names: list[str] | None = None) -> list[Listing]:
                     "error = excluded.error",
                     [name, now, str(exc)],
                 )
-            outcomes.append(_listings([name])[0])
+            outcomes.extend(listings(name))
             continue
         rows = [
             (e.portal, e.dataset_id, e.company, e.sector, _search_text(e), e.model_dump_json())
@@ -100,7 +99,6 @@ def refresh(portal_names: list[str] | None = None) -> list[Listing]:
         ]
         with _open() as con:
             con.execute("BEGIN")
-            # Datasets the portal no longer lists stay, marked as removed.
             con.execute("UPDATE entries SET removed = true WHERE portal = ?", [name])
             if rows:
                 con.executemany(
@@ -108,38 +106,46 @@ def refresh(portal_names: list[str] | None = None) -> list[Listing]:
                 )
             con.execute("INSERT OR REPLACE INTO listings VALUES (?, ?, NULL, NULL)", [name, now])
             con.execute("COMMIT")
-        outcomes.append(_listings([name])[0])
+        outcomes.extend(listings(name))
     return outcomes
 
 
-def _listings(names: list[str] | None = None) -> list[Listing]:
+def listings(portal: str | None = None) -> list[Listing]:
+    """When each portal, or one portal, was last listed and how many datasets it holds."""
     with _open() as con:
         rows = con.execute(
             "SELECT l.portal, l.listed_at, l.failed_at, l.error, "
             "(SELECT count(*) FROM entries e WHERE e.portal = l.portal AND NOT e.removed) "
-            "FROM listings l ORDER BY l.portal"
+            "FROM listings l WHERE ? IS NULL OR l.portal = ? ORDER BY l.portal",
+            [portal, portal],
         ).fetchall()
-    found = [
+    return [
         Listing(portal=p, listed_at=listed, failed_at=failed, error=error, count=count)
         for p, listed, failed, error, count in rows
     ]
-    return [item for item in found if names is None or item.portal in names]
 
 
-def listings() -> list[Listing]:
-    return _listings()
-
-
-def _versions(con: duckdb.DuckDBPyConnection, portal: str, dataset_id: str) -> list[Version]:
+def _versions(
+    con: duckdb.DuckDBPyConnection, portal: str | None = None, dataset_id: str | None = None
+) -> dict[tuple[str, str], list[Version]]:
+    """Archived versions by dataset, oldest first: of one dataset, or of all."""
     rows = con.execute(
-        "SELECT checksum, format, records_count, retrieved, stamp_seen FROM archive "
-        "WHERE portal = ? AND dataset_id = ? ORDER BY retrieved",
-        [portal, dataset_id],
+        "SELECT portal, dataset_id, checksum, format, records_count, retrieved, stamp_seen "
+        "FROM archive WHERE ? IS NULL OR (portal = ? AND dataset_id = ?) ORDER BY retrieved",
+        [portal, portal, dataset_id],
     ).fetchall()
-    return [
-        Version(checksum=c, format=f, records_count=n, retrieved=r, stamp_seen=s)
-        for c, f, n, r, s in rows
-    ]
+    versions: dict[tuple[str, str], list[Version]] = {}
+    for p, d, checksum, fmt, count, retrieved, stamp in rows:
+        versions.setdefault((p, d), []).append(
+            Version(
+                checksum=checksum,
+                format=fmt,
+                records_count=count,
+                retrieved=retrieved,
+                stamp_seen=stamp,
+            )
+        )
+    return versions
 
 
 def search(
@@ -163,14 +169,13 @@ def search(
             f"SELECT entry, removed FROM entries WHERE {where} ORDER BY portal, dataset_id",
             values,
         ).fetchall()
-        return [_found(con, entry, removed) for entry, removed in rows]
-
-
-def _found(con: duckdb.DuckDBPyConnection, entry_json: str, removed: bool) -> Found:
-    entry = CatalogueEntry.model_validate_json(entry_json)
-    return Found(
-        entry=entry, removed=removed, versions=_versions(con, entry.portal, entry.dataset_id)
-    )
+        versions = _versions(con)
+    found = []
+    for entry_json, removed in rows:
+        entry = CatalogueEntry.model_validate_json(entry_json)
+        archived = versions.get((entry.portal, entry.dataset_id), [])
+        found.append(Found(entry=entry, removed=removed, versions=archived))
+    return found
 
 
 def split_ref(ref: str) -> tuple[str, str]:
@@ -192,7 +197,11 @@ def get(ref: str) -> Found:
                 f"Dataset '{ref}' is not in the catalogue. If it is new on the portal, run: "
                 f"infradb catalogue refresh --portal {portal}"
             )
-        return _found(con, *rows[0])
+        versions = _versions(con, portal, dataset_id).get((portal, dataset_id), [])
+    entry_json, removed = rows[0]
+    return Found(
+        entry=CatalogueEntry.model_validate_json(entry_json), removed=removed, versions=versions
+    )
 
 
 def record_version(

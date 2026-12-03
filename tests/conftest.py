@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from infradb import dvc, settings
@@ -18,6 +21,7 @@ def isolated_machine(request, tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GIT_COMMITTER_NAME", "Test")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "test@example.com")
     dvc.get_key.cache_clear()
+    dvc._ensure_remote.cache_clear()
 
     # Once a test registers fake portals, the real ones are hidden so nothing reaches the network.
     def load_fakes_only():
@@ -28,13 +32,11 @@ def isolated_machine(request, tmp_path_factory, monkeypatch):
     monkeypatch.setattr(settings, "load_portals", load_fakes_only)
     yield machine
     dvc.get_key.cache_clear()
+    dvc._ensure_remote.cache_clear()
 
 
 @pytest.fixture
 def ods_records():
-    import json
-    from pathlib import Path
-
     return json.loads((Path(__file__).parent / "fixtures/ods/datasets.json").read_text())
 
 
@@ -49,19 +51,13 @@ def fake_ods(ods_records):
     for name, server in servers.items():
         portal = packaged[name].model_copy(update={"url": server.url})
         entry = portal.model_dump(exclude={"name"}, exclude_none=True)
-        lines.append(f"  {name}: {json_dumps(entry)}")
+        lines.append(f"  {name}: {json.dumps(entry)}")
     path = settings.user_portals_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
     yield servers
     for server in servers.values():
         server.close()
-
-
-def json_dumps(value) -> str:
-    import json
-
-    return json.dumps(value)
 
 
 @pytest.fixture
@@ -77,7 +73,7 @@ def fake_hub(monkeypatch):
     path = settings.user_portals_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     existing = path.read_text() if path.exists() else "portals:\n"
-    path.write_text(existing + f"  stream: {json_dumps(entry)}\n")
+    path.write_text(existing + f"  stream: {json.dumps(entry)}\n")
     yield server
     server.close()
 

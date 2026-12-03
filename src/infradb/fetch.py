@@ -72,7 +72,6 @@ def fetch(
         raise
     retrieved = datetime.now(UTC)
     if before and found == pinned:
-        # Same bytes as the pin: the pointer file must not change.
         pointer.write_text(before, encoding="utf-8")
         meta = dvc.read_pointer(raw)["meta"]
     else:
@@ -132,7 +131,6 @@ def _download_valid(
 def _download_and_add(
     root: Path, connector: Connector, dataset_id: str, plan: FetchPlan, raw: Path
 ) -> None:
-    # Written beside DVC's own temporary files, then moved into place in one step.
     partial = root / ".dvc" / "tmp" / f"infradb-{raw.name}"
     partial.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -153,7 +151,6 @@ def _roll_back(root: Path, raw: Path, before: str | None, pinned: str | None) ->
         try:
             dvc.checkout(root, raw)
         except dvc.DvcError:
-            # The pinned version is not in the archive, so there was no file to bring back.
             raw.unlink(missing_ok=True)
     elif pointer.exists():
         dvc.remove(root, raw)

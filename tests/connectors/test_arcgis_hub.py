@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from infradb import settings
+from infradb import dvc, settings
 from infradb.connectors.arcgis_hub import ArcgisHubConnector
 from infradb.connectors.base import FormatError
 from tests.fakeportal import point_feature
@@ -73,6 +73,18 @@ def test_csv_item_is_downloaded_as_published(fake_hub, tmp_path):
     target = tmp_path / "out.csv"
     c.download("nightflow", plan, target)
     assert target.read_bytes() == b"a,b\n1,2\n"
+
+
+def test_csv_file_host_is_not_sent_the_portal_key(fake_hub, tmp_path):
+    dvc.set_key(settings.get_portal("stream"), "hub-key")
+    fake_hub.add_file("nightflow", "Nightflow", "CSV", body=b"a,b\n1,2\n")
+    c = connector()
+    c.download("nightflow", c.fetch_plan("nightflow"), tmp_path / "out.csv")
+    sent = dict(zip(fake_hub.requests, fake_hub.request_headers, strict=True))
+    assert sent["/api/search/v1/collections/dataset/items/nightflow"]["Authorization"] == (
+        "Apikey hub-key"
+    )
+    assert "Authorization" not in sent["/content/nightflow/data"]
 
 
 def test_file_geodatabase_is_catalogued_but_cannot_be_fetched(fake_hub):

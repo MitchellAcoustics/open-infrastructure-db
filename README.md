@@ -228,6 +228,9 @@ Linux). Set `INFRADB_HOME` to put them elsewhere, for example on a larger disk.
   is added.
 - **Shared datasets** were tested with one Cadent dataset the test key could read
   (`cadent-timeline`). Cadent's shared pipe datasets need access that key did not have.
+- **Large datasets are slow to download.** Cadent's national pipe dataset (2,288,308 records,
+  a 314 MB Parquet file) took about 16 minutes to export and download when tested, and passed
+  the row-count check.
 - **File Geodatabase items** on the Stream hub are catalogued but cannot be added.
 - Opendatasoft exports always arrive in longitude and latitude, because the download tool
   (DVC) drops the query string that would ask for another reference system. The transform

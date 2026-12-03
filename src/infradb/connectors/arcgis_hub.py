@@ -40,8 +40,6 @@ class ArcgisHubConnector:
         self.portal = portal
         self._client = http.client_for(portal)
 
-    # Catalogue ---------------------------------------------------------
-
     def list_entries(self) -> list[CatalogueEntry]:
         items: list[dict[str, Any]] = []
         start = 1
@@ -114,8 +112,6 @@ class ArcgisHubConnector:
             return []
         return list(info.get("layers") or []) + list(info.get("tables") or [])
 
-    # One dataset -------------------------------------------------------
-
     def _item(self, item_id: str) -> dict[str, Any]:
         return http.get_json(self._client, self.portal, f"{SEARCH}/{item_id}")["properties"]
 
@@ -142,7 +138,6 @@ class ArcgisHubConnector:
         ref = f"{self.portal.name}/{dataset_id}"
         if "/" in dataset_id:
             choose_format(self.portal.formats, ["geojson"], ref)
-            # Pages are requested in British National Grid and written as one file.
             return FetchPlan(format="geojsonl", method="download", source_crs=BNG)
         kind = self._item(dataset_id).get("type")
         offered = ["csv"] if kind == "CSV" else []
@@ -157,7 +152,6 @@ class ArcgisHubConnector:
 
     def download(self, dataset_id: str, plan: FetchPlan, target: Path) -> None:
         if plan.format == "csv":
-            # The file is served by ArcGIS Online, not the hub, so no portal key is sent.
             with httpx.Client(timeout=300, follow_redirects=True) as plain:
                 response = http.get(plain, self.portal, f"{CONTENT_URL}/{dataset_id}/data")
             target.write_bytes(response.content)

@@ -13,7 +13,11 @@ MAX_LINE_SIZE = 1_000_000_000
 def connect(database: str = ":memory:") -> duckdb.DuckDBPyConnection:
     """A DuckDB connection with the spatial extension loaded."""
     con = duckdb.connect(database)
-    con.execute("INSTALL spatial; LOAD spatial; SET geometry_always_xy = true")
+    try:
+        con.execute("LOAD spatial")
+    except duckdb.Error:
+        con.execute("INSTALL spatial; LOAD spatial")
+    con.execute("SET geometry_always_xy = true")
     return con
 
 

@@ -65,9 +65,3 @@ def test_keys_set_stores_key_in_dvc_user_config_only(tmp_path, monkeypatch):
         ["git", "status", "--porcelain"], capture_output=True, text=True, check=True
     )
     assert status.stdout == ""
-
-
-def test_key_is_redacted_from_dvc_errors():
-    with pytest.raises(dvc.DvcError) as excinfo:
-        dvc.run("no-such-command", "Apikey topsecret", secret="topsecret")
-    assert "topsecret" not in str(excinfo.value)

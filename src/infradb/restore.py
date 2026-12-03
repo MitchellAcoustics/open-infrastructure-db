@@ -11,13 +11,16 @@ from infradb import __version__, dvc, fetch, project, settings
 from infradb.errors import InfradbError
 from infradb.project import ProjectError
 
-# Access classifications that anyone may be given a copy of.
 OPEN_ACCESS = ("Open", "public", settings.NOT_CLASSIFIED)
 _CREDENTIALS = re.compile(r"://[^/@]*@|[?&](token|key|password|secret|sig|signature)=", re.I)
 
 
 def is_restricted(access: str | None) -> bool:
     return access not in OPEN_ACCESS
+
+
+def _archived(root: Path, entry: project.Dataset) -> bool:
+    return dvc.cache_object(dvc.checksum(root / entry.raw)).exists()
 
 
 class Restored(BaseModel):
@@ -37,35 +40,31 @@ def restore(root: Path) -> Restored:
     dvc.use_machine_cache(root)
     datasets = project.load_map(root)
     result = Restored()
-    wanted: dict[str, tuple[project.Dataset, dict]] = {}
+    wanted: dict[str, project.Dataset] = {}
     for table, entry in datasets.items():
         raw = root / entry.raw
         if not dvc.pointer_path(raw).exists():
             raise ProjectError(f"Table '{table}' has no pointer file at {entry.raw}.dvc.")
-        pointer = dvc.read_pointer(raw)
-        meta = pointer.get("meta") or {}
-        version = meta.get("tool_version")
+        version = dvc.meta(raw).get("tool_version")
         if version and version != __version__:
             result.warnings.append(
                 f"Table '{table}' was pinned by infradb {version}; this is infradb {__version__}."
             )
-        if dvc.cache_object(pointer["outs"][0]["md5"]).exists():
+        if _archived(root, entry):
             result.from_archive.append(table)
         else:
-            wanted[table] = (entry, pointer)
+            wanted[table] = entry
 
     if wanted and dvc.default_remote(root):
-        dvc.fetch(root, *[root / entry.raw for entry, _ in wanted.values()])
-        for table in list(wanted):
-            if dvc.cache_object(wanted[table][1]["outs"][0]["md5"]).exists():
-                result.from_remote.append(table)
-                del wanted[table]
+        dvc.fetch(root, *[root / entry.raw for entry in wanted.values()])
+        for table in [name for name, entry in wanted.items() if _archived(root, entry)]:
+            result.from_remote.append(table)
+            del wanted[table]
 
     failures = []
-    for table, (entry, pointer) in wanted.items():
-        meta = pointer.get("meta") or {}
+    for table, entry in wanted.items():
+        meta = dvc.meta(root / entry.raw)
         access = meta.get("access")
-        ref = f"{entry.portal}/{entry.dataset}"
         try:
             fetch.fetch(
                 root,
@@ -74,19 +73,19 @@ def restore(root: Path) -> Restored:
                 company=entry.company,
                 licence=meta.get("licence"),
                 access=access or settings.NOT_CLASSIFIED,
-                expect_checksum=pointer["outs"][0]["md5"],
+                expect_checksum=dvc.checksum(root / entry.raw),
                 expect_format=entry.format,
             )
             result.from_portal.append(table)
         except InfradbError as exc:
             if is_restricted(access):
                 failures.append(
-                    f"- {ref} (table {table}) is restricted ('{access}') and is not shared by "
-                    f"default. It needs your own key with access to it: "
+                    f"- {entry.ref} (table {table}) is restricted ('{access}') and is not shared "
+                    f"by default. It needs your own key with access to it: "
                     f"infradb keys set {entry.portal}"
                 )
             else:
-                failures.append(f"- {ref} (table {table}): {exc}")
+                failures.append(f"- {entry.ref} (table {table}): {exc}")
     if failures:
         raise ProjectError(
             "The pinned versions of these datasets could not be found in this machine's "
@@ -123,9 +122,9 @@ def push(root: Path, include_restricted: bool = False) -> Pushed:
     uploaded, skipped, raws = [], [], []
     for table, entry in project.load_map(root).items():
         raw = root / entry.raw
-        access = (dvc.read_pointer(raw).get("meta") or {}).get("access")
+        access = dvc.meta(raw).get("access")
         if is_restricted(access) and not include_restricted:
-            skipped.append(f"{table} ({entry.portal}/{entry.dataset}, access '{access}')")
+            skipped.append(f"{table} ({entry.ref}, access '{access}')")
         else:
             uploaded.append(table)
             raws.append(raw)

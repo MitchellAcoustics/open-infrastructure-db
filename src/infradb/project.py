@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import tomllib
@@ -39,8 +38,11 @@ class Dataset(BaseModel):
     source_crs: str | None = None
     retrieved: datetime
 
-    # The pointer file's provenance block holds more than the map needs.
     model_config = ConfigDict(extra="ignore")
+
+    @property
+    def ref(self) -> str:
+        return f"{self.portal}/{self.dataset}"
 
 
 def find_root(start: Path | None = None) -> Path:
@@ -81,9 +83,6 @@ def default_table_name(portal: str, label: str) -> str:
     if stem.startswith(portal + "_"):
         stem = stem[len(portal) + 1 :]
     return f"{portal}__{stem}"
-
-
-# Creating a project ------------------------------------------------------
 
 
 def _template(name: str) -> str:
@@ -152,9 +151,6 @@ def check_version(root: Path) -> None:
         )
 
 
-# Building ---------------------------------------------------------------
-
-
 def tidy_path(root: Path, table: str) -> Path:
     return root / "data" / "tidy" / f"{table}.parquet"
 
@@ -210,7 +206,7 @@ def write_database(root: Path) -> None:
                 ],
             )
         con.close()
-        os.replace(partial, target)
+        partial.replace(target)
     finally:
         con.close()
         partial.unlink(missing_ok=True)
@@ -224,14 +220,12 @@ def build(root: Path) -> None:
         check_table_name(table)
     raws = [root / entry.raw for entry in datasets.values()]
     missing = [
-        f"{entry.portal}/{entry.dataset}"
-        for entry in datasets.values()
-        if not dvc.pointer_path(root / entry.raw).exists()
+        entry.ref for entry in datasets.values() if not dvc.pointer_path(root / entry.raw).exists()
     ]
     if missing:
         raise ProjectError(f"No pointer file for: {', '.join(missing)}. Add them again.")
     absent = [
-        f"{entry.portal}/{entry.dataset}"
+        entry.ref
         for entry in datasets.values()
         if not dvc.cache_object(dvc.checksum(root / entry.raw)).exists()
     ]
@@ -246,8 +240,6 @@ def build(root: Path) -> None:
     # The database is not a tracked output, so DVC cannot tell when it is stale: always run.
     dvc.repro(root, "build", force=True, single=True)
 
-
-# Changing what a project pins ----------------------------------------------
 
 _DATASET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[0-9]+)?$")
 
@@ -265,7 +257,7 @@ def add(root: Path, ref: str, table: str | None = None) -> str:
     entry = catalogue.get(ref).entry
     datasets = load_map(root)
     for name, existing in datasets.items():
-        if (existing.portal, existing.dataset) == (portal, dataset_id):
+        if existing.ref == ref:
             raise ProjectError(
                 f"Dataset '{ref}' is already in this project as table '{name}'. "
                 f"To get its latest data, run: infradb refresh {name}"
@@ -300,7 +292,7 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     pointer = dvc.pointer_path(raw)
     pinned_text = pointer.read_text(encoding="utf-8")
     pinned = dvc.checksum(raw)
-    meta = dvc.read_pointer(raw)["meta"]
+    meta = dvc.meta(raw)
     stamp = connector_for(settings.get_portal(entry.portal)).state(entry.dataset).stamp
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
     if stamp is not None and stamp == seen:
@@ -320,7 +312,6 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     try:
         build(root)
     except Exception:
-        # Back to the earlier pin, original and tidied table.
         pointer.write_text(pinned_text, encoding="utf-8")
         save_map(root, datasets)
         build(root)
@@ -376,23 +367,34 @@ class TableStatus(BaseModel):
 
 def status(root: Path) -> list[TableStatus]:
     """For each table: its pin, whether the pin is committed and whether its data is here."""
-    rows = []
-    for table, entry in load_map(root).items():
-        raw = root / entry.raw
-        pointer = dvc.pointer_path(raw)
-        if pointer.exists():
-            dirty = subprocess.run(
-                ["git", "status", "--porcelain", "--", str(pointer)],
+    datasets = load_map(root)
+    pointers = {table: dvc.pointer_path(root / entry.raw) for table, entry in datasets.items()}
+    present = [str(pointer) for pointer in pointers.values() if pointer.exists()]
+    dirty: set[Path] = set()
+    if present:
+        changed = subprocess.run(
+            ["git", "status", "--porcelain", "--", *present],
+            cwd=root, capture_output=True, text=True, check=True,
+        ).stdout.splitlines()  # fmt: skip
+        top = Path(
+            subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"],
                 cwd=root, capture_output=True, text=True, check=True,
-            ).stdout.strip()  # fmt: skip
-            state = "uncommitted changes" if dirty else "committed"
-            checksum = dvc.checksum(raw)
+            ).stdout.strip()
+        )  # fmt: skip
+        dirty = {(top / line[3:]).resolve() for line in changed}
+    rows = []
+    for table, entry in datasets.items():
+        pointer = pointers[table]
+        if pointer.exists():
+            state = "uncommitted changes" if pointer.resolve() in dirty else "committed"
+            checksum = dvc.checksum(root / entry.raw)
         else:
             state, checksum = "missing", ""
         rows.append(
             TableStatus(
                 table=table,
-                ref=f"{entry.portal}/{entry.dataset}",
+                ref=entry.ref,
                 retrieved=entry.retrieved,
                 checksum=checksum,
                 pointer=state,
@@ -411,7 +413,7 @@ def tidied_columns(portal: str, dataset: str) -> list[tuple[str, list[dict]]]:
     found = []
     for table, entry in load_map(root).items():
         schema = schema_path(root, table)
-        if (entry.portal, entry.dataset) == (portal, dataset) and schema.exists():
+        if entry.ref == f"{portal}/{dataset}" and schema.exists():
             found.append((table, json.loads(schema.read_text(encoding="utf-8"))["columns"]))
     return found
 
@@ -424,7 +426,7 @@ def add_defaults(root: Path, company: str) -> list[Outcome]:
         raise ProjectError(
             f"No default datasets for '{company}'. Companies with defaults: {known}."
         )
-    present = {f"{entry.portal}/{entry.dataset}" for entry in load_map(root).values()}
+    present = {entry.ref for entry in load_map(root).values()}
     outcomes = []
     for ref in defaults[company.lower()]:
         if ref in present:
