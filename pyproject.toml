@@ -30,6 +30,7 @@ packages = ["src/infradb"]
 dev = [
     "pyrefly>=1.5",
     "pytest>=8",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.8",
     "types-pyyaml>=6",
 ]
@@ -44,7 +45,7 @@ ignore = ["B008"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not live' -q"
+addopts = "-m 'not live' -q -n auto"
 markers = ["live: talks to the real portals; run by hand with -m live"]
 
 [tool.pyrefly]
