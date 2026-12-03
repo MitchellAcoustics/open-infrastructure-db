@@ -1,0 +1,37 @@
+# Each company's default set, added with `infradb add --defaults "<company>"`.
+# Rule: openly licensed geography of the company's assets and network, one dataset per
+# subject. A file of the same shape at <user config dir>/infradb/defaults.yaml adds or
+# overrides companies.
+defaults:
+  UK Power Networks:
+    - ukpn/ukpn-licence-boundaries
+    - ukpn/grid-and-primary-sites
+    - ukpn/ukpn-secondary-sites
+    - ukpn/ukpn-132kv-overhead-lines
+    - ukpn/ukpn-66kv-overhead-lines-shapefile
+    - ukpn/ukpn-33kv-overhead-lines
+    - ukpn/ukpn-hv-overhead-lines-shapefile
+    - ukpn/ukpn-lv-overhead-lines-shapefile
+    - ukpn/ukpn-132kv-poles-towers
+    - ukpn/ukpn-33kv-poles-towers
+    - ukpn/ukpn-hv-poles
+    - ukpn/ukpn-lv-poles
+  # SP Energy Networks publishes its line and point assets under a shared-data licence,
+  # so they are not defaults. Add them by name once you have access.
+  SP Energy Networks:
+    - spen/spen-boundary-information0
+    - spen/polygon_spd
+    - spen/polygon_spm
+    - spen/transmission-heat-map-substation-data
+    - spen/transmission-heat-map-circuit-data
+  # The national pipe dataset, never the per-local-authority copies of it.
+  Cadent:
+    - cadent/gas-pipe-infrastructure-gpi_open
+    - cadent/agp-above-ground-pipes-open
+    - cadent/above-ground-infrastructure-assets-open
+  Anglian Water:
+    - stream/8be67009c67c488687ff47a7209a4661/0   # appointed water supply boundary
+    - stream/ee04f0c254fb47efbece5c6181f51513/0   # appointed wastewater boundary
+    - stream/d6efe81d6e9e475ca009e569031162db/0   # Hartlepool Water supply boundary
+    - stream/515236d594ee46618cd066cd02e677a0/0   # sewerage catchments
+    - stream/333c5c0600f94757b134b276ac4ad8b0/0   # storm overflow activity

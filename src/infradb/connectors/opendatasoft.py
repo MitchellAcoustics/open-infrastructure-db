@@ -76,6 +76,9 @@ class OpendatasoftConnector:
         meta = record["metas"]["default"]
         has_geometry = "geo" in (record.get("features") or [])
         formats = [f for f in self.portal.formats if has_geometry or f not in GEO_FORMATS]
+        # Some portals state the licence only in the Dublin Core rights field.
+        rights = (record["metas"].get("dublin-core") or {}).get("rights")
+        licence = meta.get("license") or rights
         return CatalogueEntry(
             portal=self.portal.name,
             dataset_id=record["dataset_id"],
@@ -83,8 +86,8 @@ class OpendatasoftConnector:
             description=_plain(meta.get("description")),
             fields=[field["name"] for field in record.get("fields") or []],
             keywords=list(meta.get("keyword") or []) + list(meta.get("theme") or []),
-            licence=meta.get("license"),
-            access=self._access(meta),
+            licence=licence,
+            access=self._access(licence, meta),
             formats=formats,
             records_count=meta.get("records_count"),
             updated=meta.get("data_processed") or meta.get("modified"),
@@ -93,8 +96,8 @@ class OpendatasoftConnector:
             has_geometry=has_geometry,
         )
 
-    def _access(self, meta: dict[str, Any]) -> str:
-        licence = (meta.get("license") or "").lower()
+    def _access(self, licence: str | None, meta: dict[str, Any]) -> str:
+        licence = (licence or "").lower()
         themes = " ".join(meta.get("theme") or []).lower()
         for rule in self.portal.access_rules:
             if rule.licence_contains and rule.licence_contains.lower() not in licence:

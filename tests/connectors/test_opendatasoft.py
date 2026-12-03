@@ -98,3 +98,14 @@ def test_stored_key_is_sent_in_the_authorization_header(fake_ods):
     connector("ukpn").state("ukpn-local-authorities")
     assert seen["Authorization"] == "Apikey abc123"
     assert all("abc123" not in request for request in fake_ods["ukpn"].requests)
+
+
+def test_licence_stated_only_in_dublin_core_rights_marks_the_dataset_shared(fake_ods):
+    record = fake_ods["ukpn"].datasets["ukpn-local-authorities"]
+    record["metas"]["default"]["license"] = None
+    record["metas"]["dublin-core"] = {"rights": "SP Energy Networks Shared Data Licence"}
+    entries = {e.dataset_id: e for e in connector("ukpn").list_entries()}
+    shared = entries["ukpn-local-authorities"]
+    assert shared.licence == "SP Energy Networks Shared Data Licence"
+    assert shared.access == "Shared"
+    assert entries["ukpn-smart-meter-installation-volumes"].access == "not classified by portal"

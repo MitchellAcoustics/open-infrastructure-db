@@ -7,12 +7,20 @@ portals:
     company: UK Power Networks
     sector: electricity
     formats: [parquet, shp, geojson, csv]
+    # A licence naming a sharing agreement marks data that is not open to everyone.
+    access_rules:
+      - value: Shared
+        licence_contains: Shared
   spen:
     type: opendatasoft
     url: https://spenergynetworks.opendatasoft.com
     company: SP Energy Networks
     sector: electricity
     formats: [parquet, shp, geojson, csv]
+    # A licence naming a sharing agreement marks data that is not open to everyone.
+    access_rules:
+      - value: Shared
+        licence_contains: Shared
   cadent:
     type: opendatasoft
     url: https://cadentgas.opendatasoft.com

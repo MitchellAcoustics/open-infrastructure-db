@@ -236,11 +236,25 @@ def write_database() -> None:
 
 @app.command()
 def add(
-    ref: str = typer.Argument(..., help="<portal>/<dataset>, as shown by search."),
+    ref: str = typer.Argument(None, help="<portal>/<dataset>, as shown by search."),
     table: str = typer.Option(None, "--as", help="Table name to use instead of the default."),
+    defaults: str = typer.Option(
+        None, "--defaults", help="Add every default dataset of this company instead."
+    ),
 ) -> None:
     """Download a dataset, pin its version and build it into the project database."""
     root = project.find_root()
+    if (ref is None) == (defaults is None):
+        raise InfradbError("Give either a dataset as <portal>/<dataset> or --defaults <company>.")
+    if defaults is not None:
+        outcomes = project.add_defaults(root, defaults)
+        for outcome in outcomes:
+            detail = f" ({outcome.detail})" if outcome.detail else ""
+            typer.echo(f"{outcome.table}: {outcome.result}{detail}")
+        _to_commit(root)
+        if any(outcome.result == "failed" for outcome in outcomes):
+            raise typer.Exit(1)
+        return
     name = project.add(root, ref, table)
     typer.echo(f"Added {ref} as table {name}")
     _to_commit(root)

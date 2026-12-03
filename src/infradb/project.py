@@ -288,10 +288,10 @@ def add(root: Path, ref: str, table: str | None = None) -> str:
 
 
 class Outcome(BaseModel):
-    """What a refresh did for one table."""
+    """What a refresh or a default-set add did for one table or dataset."""
 
     table: str
-    result: str  # "unchanged", "same data", "updated" or "failed"
+    result: str  # such as "unchanged", "same data", "updated", "added" or "failed"
     detail: str = ""
 
 
@@ -414,3 +414,24 @@ def tidied_columns(portal: str, dataset: str) -> list[tuple[str, list[dict]]]:
         if (entry.portal, entry.dataset) == (portal, dataset) and schema.exists():
             found.append((table, json.loads(schema.read_text(encoding="utf-8"))["columns"]))
     return found
+
+
+def add_defaults(root: Path, company: str) -> list[Outcome]:
+    """Add every default dataset of a company. One failure does not stop the rest."""
+    defaults = {name.lower(): refs for name, refs in settings.load_defaults().items()}
+    if company.lower() not in defaults:
+        known = ", ".join(sorted(settings.load_defaults()))
+        raise ProjectError(
+            f"No default datasets for '{company}'. Companies with defaults: {known}."
+        )
+    present = {f"{entry.portal}/{entry.dataset}" for entry in load_map(root).values()}
+    outcomes = []
+    for ref in defaults[company.lower()]:
+        if ref in present:
+            outcomes.append(Outcome(table=ref, result="already added"))
+            continue
+        try:
+            outcomes.append(Outcome(table=ref, result="added", detail=f"table {add(root, ref)}"))
+        except InfradbError as exc:
+            outcomes.append(Outcome(table=ref, result="failed", detail=str(exc)))
+    return outcomes

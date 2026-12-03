@@ -102,3 +102,14 @@ def get_portal(name: str) -> Portal:
             f"Unknown portal '{name}'. Known portals: {', '.join(sorted(portals))}."
         )
     return portals[name]
+
+
+def load_defaults() -> dict[str, list[str]]:
+    """Each company's default datasets: the packaged list, extended by the user's own."""
+    text = resources.files("infradb").joinpath("defaults.yaml").read_text(encoding="utf-8")
+    defaults = dict((yaml.safe_load(text) or {}).get("defaults") or {})
+    user_file = user_portals_path().with_name("defaults.yaml")
+    if user_file.exists():
+        own = yaml.safe_load(user_file.read_text(encoding="utf-8")) or {}
+        defaults.update(own.get("defaults") or {})
+    return defaults
