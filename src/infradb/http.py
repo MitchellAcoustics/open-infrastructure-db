@@ -13,7 +13,11 @@ from infradb.settings import Portal
 
 
 class PortalError(InfradbError):
-    """A portal refused or failed a request."""
+    """A portal refused or failed a request. `status` is its HTTP status, when it answered."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _is_transient(exc: BaseException) -> bool:
@@ -22,8 +26,16 @@ def _is_transient(exc: BaseException) -> bool:
     return isinstance(exc, httpx.TransportError)
 
 
+USER_AGENT = {"User-Agent": "infradb"}
+
+
+def keyless_client(timeout: float = 60) -> httpx.Client:
+    """A client for hosts other than the portal's own, which must never be sent its key."""
+    return httpx.Client(headers=USER_AGENT, timeout=timeout, follow_redirects=True)
+
+
 def client_for(portal: Portal) -> httpx.Client:
-    headers = {"User-Agent": "infradb"}
+    headers = dict(USER_AGENT)
     key = dvc.get_key(portal.name)
     if key:
         headers["Authorization"] = dvc.KEY_PREFIX + key
@@ -55,13 +67,16 @@ def get(
     if status in (401, 403):
         raise PortalError(
             f"Portal '{portal.name}' refused the request ({status}). The API key is missing, "
-            f"invalid or lacks access. Set one with: infradb keys set {portal.name}"
+            f"invalid or lacks access. Set one with: infradb keys set {portal.name}",
+            status,
         )
     if status == 429:
         reset = response.headers.get("X-RateLimit-Reset", "an unknown time")
-        raise PortalError(f"Portal '{portal.name}' request limit reached. It resets at {reset}.")
+        raise PortalError(
+            f"Portal '{portal.name}' request limit reached. It resets at {reset}.", status
+        )
     if status >= 400:
-        raise PortalError(f"Portal '{portal.name}' returned {status} for {path}.")
+        raise PortalError(f"Portal '{portal.name}' returned {status} for {path}.", status)
     return response
 
 

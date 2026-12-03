@@ -11,12 +11,9 @@ from infradb import __version__, dvc, fetch, project, settings
 from infradb.errors import InfradbError
 from infradb.project import ProjectError
 
-OPEN_ACCESS = ("Open", "public", settings.NOT_CLASSIFIED)
+OPEN_ACCESS = settings.OPEN_ACCESS
+is_restricted = settings.is_restricted
 _CREDENTIALS = re.compile(r"://[^/@]*@|[?&](token|key|password|secret|sig|signature)=", re.I)
-
-
-def is_restricted(access: str | None) -> bool:
-    return access not in OPEN_ACCESS
 
 
 def _archived(root: Path, entry: project.Dataset) -> bool:
@@ -39,6 +36,7 @@ def restore(root: Path) -> Restored:
     project.check_version(root)
     dvc.use_machine_cache(root)
     datasets = project.load_map(root)
+    project.ensure_portal_remotes(datasets)
     result = Restored()
     wanted: dict[str, project.Dataset] = {}
     for table, entry in datasets.items():
@@ -56,10 +54,12 @@ def restore(root: Path) -> Restored:
             wanted[table] = entry
 
     if wanted and dvc.default_remote(root):
-        dvc.fetch(root, *[root / entry.raw for entry in wanted.values()])
+        problem = dvc.fetch(root, *[root / entry.raw for entry in wanted.values()])
         for table in [name for name, entry in wanted.items() if _archived(root, entry)]:
             result.from_remote.append(table)
             del wanted[table]
+        if wanted and problem:
+            result.warnings.append(f"The shared location did not provide everything:\n{problem}")
 
     failures = []
     for table, entry in wanted.items():
@@ -119,8 +119,10 @@ def push(root: Path, include_restricted: bool = False) -> Pushed:
         raise ProjectError(
             "This project has no shared location. Set one with: infradb remote set <url-or-path>"
         )
+    datasets = project.load_map(root)
+    project.ensure_portal_remotes(datasets)
     uploaded, skipped, raws = [], [], []
-    for table, entry in project.load_map(root).items():
+    for table, entry in datasets.items():
         raw = root / entry.raw
         access = dvc.meta(raw).get("access")
         if is_restricted(access) and not include_restricted:

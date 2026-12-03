@@ -84,6 +84,55 @@ def test_clone_with_an_empty_archive_restores_from_the_shared_location(root, ukp
     assert count(copy, "areas") == 5
 
 
+def test_new_machine_restores_from_the_shared_location(root, ukpn, tmp_path):
+    restore.set_remote(root, str(tmp_path / "shared"))
+    restore.push(root)
+    commit(root)
+    copy = clone(root)
+    empty_archive()
+    # A machine that has never downloaded from the portal has no DVC remote for it.
+    dvc.user_config_path().unlink()
+    dvc._ensure_remote.cache_clear()
+    ukpn.set_file(A, "parquet", sites(9), 9, "s2")
+    result = restore.restore(copy)
+    assert sorted(result.from_remote) == ["areas", "meters"]
+    assert count(copy, "areas") == 5
+
+
+def test_fetch_that_dvc_cannot_run_reports_why(root, tmp_path):
+    restore.set_remote(root, str(tmp_path / "shared"))
+    dvc.user_config_path().unlink()
+    raw = root / project.load_map(root)["areas"].raw
+    assert "infradb-ukpn" in (dvc.fetch(root, raw) or "")
+
+
+def test_missing_pointer_file_is_named(root):
+    dvc.pointer_path(root / project.load_map(root)["areas"].raw).unlink()
+    with pytest.raises(project.ProjectError, match="areas.*no pointer file"):
+        restore.restore(root)
+
+
+def test_pin_made_by_another_version_is_warned_about(root):
+    raw = root / project.load_map(root)["areas"].raw
+    dvc.write_meta(raw, {**dvc.meta(raw), "tool_version": "0.0.1"})
+    assert any("infradb 0.0.1" in warning for warning in restore.restore(root).warnings)
+
+
+def test_reclassified_dataset_is_no_longer_pushed_after_refresh(root, ukpn, tmp_path):
+    restore.set_remote(root, str(tmp_path / "shared"))
+    with catalogue._open() as con:
+        con.execute(
+            'UPDATE entries SET entry = json_merge_patch(entry, \'{"access": "Shared"}\') '
+            "WHERE dataset_id = ?",
+            [A],
+        )
+    ukpn.set_file(A, "parquet", sites(6), 6, "s2")
+    assert project.refresh(root, "areas")[0].result == "updated"
+    result = restore.push(root)
+    assert result.uploaded == ["meters"]
+    assert result.skipped == [f"areas (ukpn/{A}, access 'Shared')"]
+
+
 def test_clone_restores_from_a_portal_still_serving_the_same_bytes(root, ukpn):
     commit(root)
     copy = clone(root)

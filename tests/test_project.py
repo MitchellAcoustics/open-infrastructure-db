@@ -63,6 +63,13 @@ def test_init_inside_an_existing_repository_does_not_reinitialise_it(make_projec
     project.build(root)
 
 
+def test_init_keeps_the_last_rule_of_an_existing_gitignore(make_project, tmp_path):
+    (tmp_path / "project").mkdir()
+    (tmp_path / "project" / ".gitignore").write_text("*.secret")
+    root = make_project()
+    assert (root / ".gitignore").read_text().splitlines()[0] == "*.secret"
+
+
 def test_init_twice_is_refused(make_project):
     root = make_project()
     with pytest.raises(project.ProjectError, match="already an infradb project"):

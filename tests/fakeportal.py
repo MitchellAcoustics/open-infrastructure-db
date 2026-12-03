@@ -133,6 +133,7 @@ class FakeArcgisHub(FakeServer):
         self.files: dict[str, bytes] = {}
         self.max_page = 2000
         self.break_at: int | None = None  # fail feature queries from this offset on
+        self.layers_status: int | None = None  # answer every layer listing with this status
 
     def add_service(self, item_id: str, title: str, layers: list[dict], **props) -> None:
         name = f"svc{len(self.layers)}"
@@ -196,6 +197,8 @@ class FakeArcgisHub(FakeServer):
         parts = [p for p in path.split("/") if p]
         if len(parts) >= 2 and parts[0] in self.layers and parts[1] == "FeatureServer":
             name = parts[0]
+            if parts[2:] == ["layers"] and self.layers_status:
+                return self.layers_status, {}, b""
             if parts[2:] == ["layers"]:
                 return self.json({"layers": self.layers[name], "tables": []})
             index = int(parts[2])

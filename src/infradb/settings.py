@@ -15,6 +15,12 @@ from infradb.errors import InfradbError
 CONNECTOR_TYPES = ("opendatasoft", "arcgis_hub")
 UNKNOWN_COMPANY = "unknown"
 NOT_CLASSIFIED = "not classified by portal"
+OPEN_ACCESS = ("Open", "public", NOT_CLASSIFIED)
+
+
+def is_restricted(access: str | None) -> bool:
+    """Whether a portal's access label means the data is shared under an agreement."""
+    return access not in OPEN_ACCESS
 
 
 class SettingsError(InfradbError):

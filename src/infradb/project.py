@@ -133,6 +133,8 @@ def init(root: Path, tool_source: str | None = None) -> None:
             (root / name).write_text(text, encoding="utf-8")
     ignore = root / ".gitignore"
     existing = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    if existing and not existing.endswith("\n"):
+        existing += "\n"
     ignore.write_text(existing + _template("gitignore"), encoding="utf-8")
     lock_dependencies(root)
 
@@ -212,10 +214,17 @@ def write_database(root: Path) -> None:
         partial.unlink(missing_ok=True)
 
 
+def ensure_portal_remotes(datasets: dict[str, Dataset]) -> None:
+    """Pointer files name their portal's DVC remote, which a new machine does not have yet."""
+    for portal in {entry.portal for entry in datasets.values()}:
+        dvc.ensure_portal_remote(settings.get_portal(portal))
+
+
 def build(root: Path) -> None:
     """Bring the pinned originals into the working tree, tidy what changed, rebuild the database."""
     check_version(root)
     datasets = load_map(root)
+    ensure_portal_remotes(datasets)
     for table in datasets:
         check_table_name(table)
     raws = [root / entry.raw for entry in datasets.values()]
@@ -272,7 +281,7 @@ def add(root: Path, ref: str, table: str | None = None) -> str:
     save_map(root, {**datasets, table: _entry(root, fetched)})
     try:
         build(root)
-    except Exception:
+    except BaseException:
         save_map(root, datasets)
         dvc.remove(root, fetched.raw)
         raise
@@ -287,6 +296,22 @@ class Outcome(BaseModel):
     detail: str = ""
 
 
+def _current_classification(entry: Dataset, meta: dict) -> tuple[str | None, str]:
+    """Licence and access for refreshed data: the catalogue's, unless that would lift a restriction.
+
+    A portal can reclassify a dataset after it was added, so the label written when it was
+    first pinned must not be carried forward unchecked.
+    """
+    licence, access = meta.get("licence"), meta.get("access", settings.NOT_CLASSIFIED)
+    try:
+        listed = catalogue.get(entry.ref).entry
+    except InfradbError:
+        return licence, access
+    if settings.is_restricted(access) and not settings.is_restricted(listed.access):
+        return licence, access
+    return listed.licence, listed.access
+
+
 def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     raw = root / entry.raw
     pointer = dvc.pointer_path(raw)
@@ -297,25 +322,28 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
     if stamp is not None and stamp == seen:
         return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
+    licence, access = _current_classification(entry, meta)
     fetched = fetch.fetch(
-        root,
-        entry.portal,
-        entry.dataset,
-        company=entry.company,
-        licence=meta.get("licence"),
-        access=meta.get("access", settings.NOT_CLASSIFIED),
+        root, entry.portal, entry.dataset, company=entry.company, licence=licence, access=access
     )
     if not fetched.changed:
         return Outcome(table=table, result="same data", detail="the portal re-published it")
     datasets = load_map(root)
     save_map(root, {**datasets, table: _entry(root, fetched)})
+    # A portal that stops offering the pinned format makes the new original a different file.
+    moved = fetched.raw != raw
     try:
         build(root)
-    except Exception:
-        pointer.write_text(pinned_text, encoding="utf-8")
+    except BaseException:
+        if moved:
+            dvc.remove(root, fetched.raw)
+        else:
+            pointer.write_text(pinned_text, encoding="utf-8")
         save_map(root, datasets)
         build(root)
         raise
+    if moved:
+        dvc.remove(root, raw)
     return Outcome(table=table, result="updated", detail=f"{fetched.meta['records_count']} records")
 
 

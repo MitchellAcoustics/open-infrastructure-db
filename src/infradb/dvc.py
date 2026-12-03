@@ -172,10 +172,15 @@ def set_default_remote(root: Path, location: str) -> None:
     run("remote", "add", "--default", "--force", SHARED_REMOTE, location, cwd=root)
 
 
-def fetch(root: Path, *raws: Path) -> None:
-    """Copy what the shared location holds of these originals into the machine's archive."""
-    if raws:
-        run("fetch", *_pointers(root, raws), cwd=root, check=False)
+def fetch(root: Path, *raws: Path) -> str | None:
+    """Copy what the shared location holds of these originals into the machine's archive.
+
+    Returns DVC's output when it could not fetch everything, for the caller to report.
+    """
+    if not raws:
+        return None
+    result = run("fetch", *_pointers(root, raws), cwd=root, check=False)
+    return (result.stdout + result.stderr).strip() if result.returncode else None
 
 
 def push(root: Path, *raws: Path) -> None:

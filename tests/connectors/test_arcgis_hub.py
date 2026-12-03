@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from infradb import dvc, settings
+from infradb import dvc, http, settings
 from infradb.connectors.arcgis_hub import ArcgisHubConnector
 from infradb.connectors.base import FormatError
 from tests.fakeportal import point_feature
@@ -85,6 +85,36 @@ def test_csv_file_host_is_not_sent_the_portal_key(fake_hub, tmp_path):
         "Apikey hub-key"
     )
     assert "Authorization" not in sent["/content/nightflow/data"]
+
+
+def test_feature_service_hosts_are_not_sent_the_portal_key(fake_hub, tmp_path):
+    dvc.set_key(settings.get_portal("stream"), "hub-key")
+    fake_hub.add_service("sites", "Sites", [{"features": [point_feature(1)]}])
+    c = connector()
+    c.list_entries()
+    c.state("sites/0")
+    c.download("sites/0", c.fetch_plan("sites/0"), tmp_path / "out.geojsonl")
+    service = [
+        headers
+        for path, headers in zip(fake_hub.requests, fake_hub.request_headers, strict=True)
+        if "/FeatureServer" in path
+    ]
+    assert len(service) >= 4
+    assert not any("Authorization" in headers for headers in service)
+
+
+def test_service_that_fails_to_list_its_layers_fails_the_listing(fake_hub):
+    fake_hub.add_service("sites", "Sites", [{"features": [point_feature(1)]}])
+    fake_hub.layers_status = 500
+    with pytest.raises(http.PortalError):
+        connector().list_entries()
+
+
+def test_service_that_is_private_or_gone_lists_no_layers(fake_hub):
+    fake_hub.add_service("sites", "Sites", [{"features": [point_feature(1)]}])
+    fake_hub.add_file("levels", "Levels", "CSV")
+    fake_hub.layers_status = 404
+    assert [e.dataset_id for e in connector().list_entries()] == ["levels"]
 
 
 def test_file_geodatabase_is_catalogued_but_cannot_be_fetched(fake_hub):

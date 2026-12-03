@@ -8,8 +8,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from infradb import http
 from infradb.connectors.base import (
     BNG,
@@ -39,6 +37,8 @@ class ArcgisHubConnector:
     def __init__(self, portal: Portal) -> None:
         self.portal = portal
         self._client = http.client_for(portal)
+        # Feature services and files live on hosts named in item metadata, not on the hub.
+        self._services = http.keyless_client(timeout=300)
 
     def list_entries(self) -> list[CatalogueEntry]:
         items: list[dict[str, Any]] = []
@@ -107,9 +107,15 @@ class ArcgisHubConnector:
 
     def _layers(self, service_url: str) -> list[dict[str, Any]]:
         try:
-            info = http.get_json(self._client, self.portal, f"{service_url}/layers", {"f": "json"})
-        except http.PortalError:
-            return []
+            info = http.get_json(
+                self._services, self.portal, f"{service_url}/layers", {"f": "json"}
+            )
+        except http.PortalError as exc:
+            # A service that is private or gone has no layers to list. Any other failure must
+            # fail the listing, or its datasets would be recorded as removed from the portal.
+            if exc.status is not None and 400 <= exc.status < 500 and exc.status != 429:
+                return []
+            raise
         return list(info.get("layers") or []) + list(info.get("tables") or [])
 
     def _item(self, item_id: str) -> dict[str, Any]:
@@ -118,7 +124,7 @@ class ArcgisHubConnector:
     def _layer(self, dataset_id: str) -> tuple[str, dict[str, Any]]:
         item_id, _, layer_id = dataset_id.partition("/")
         url = f"{self._item(item_id)['url']}/{layer_id}"
-        return url, http.get_json(self._client, self.portal, url, {"f": "json"})
+        return url, http.get_json(self._services, self.portal, url, {"f": "json"})
 
     def state(self, dataset_id: str) -> DatasetState:
         if "/" not in dataset_id:
@@ -126,7 +132,7 @@ class ArcgisHubConnector:
             return DatasetState(records_count=None, stamp=_stamp(props.get("modified")))
         url, layer = self._layer(dataset_id)
         count = http.get_json(
-            self._client,
+            self._services,
             self.portal,
             f"{url}/query",
             {"where": "1=1", "returnCountOnly": "true", "f": "json"},
@@ -152,8 +158,7 @@ class ArcgisHubConnector:
 
     def download(self, dataset_id: str, plan: FetchPlan, target: Path) -> None:
         if plan.format == "csv":
-            with httpx.Client(timeout=300, follow_redirects=True) as plain:
-                response = http.get(plain, self.portal, f"{CONTENT_URL}/{dataset_id}/data")
+            response = http.get(self._services, self.portal, f"{CONTENT_URL}/{dataset_id}/data")
             target.write_bytes(response.content)
             return
         url, layer = self._layer(dataset_id)
@@ -162,7 +167,7 @@ class ArcgisHubConnector:
         with target.open("w", encoding="utf-8") as out:
             while True:
                 page = http.get_json(
-                    self._client,
+                    self._services,
                     self.portal,
                     f"{url}/query",
                     {

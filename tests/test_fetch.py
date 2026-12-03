@@ -164,3 +164,48 @@ def test_dataset_the_key_cannot_read_is_refused_before_any_download(fake_ods, ma
         get(root)
     assert not [path for path in server.requests if "/exports/parquet" in path]
     assert not (root / "data").exists()
+
+
+def test_failed_download_keeps_an_original_another_project_pins(fake_ods, make_project):
+    server = fake_ods["ukpn"]
+    server.set_file(DATASET, "parquet", sites(5), 5, "s1")
+    other = get(make_project("other"))
+    with pytest.raises(fetch.FetchError, match="no longer matches"):
+        get(make_project("mine"), expect_checksum="0" * 32)
+    assert dvc.cache_object(other.checksum).exists()
+
+
+def test_interrupted_download_leaves_the_earlier_pin(fake_ods, make_project, monkeypatch):
+    server = fake_ods["ukpn"]
+    server.set_file(DATASET, "parquet", sites(5), 5, "s1")
+    root = make_project()
+    first = get(root)
+    pinned = dvc.pointer_path(first.raw).read_text()
+    server.set_file(DATASET, "parquet", sites(8), 8, "s2")
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(catalogue, "record_version", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        get(root)
+    assert dvc.pointer_path(first.raw).read_text() == pinned
+    assert first.raw.read_bytes() == sites(5)
+
+
+def test_same_bytes_under_a_new_classification_update_only_the_label(fake_ods, make_project):
+    fake_ods["ukpn"].set_file(DATASET, "parquet", sites(5), 5, "s1")
+    root = make_project()
+    first = get(root)
+    again = fetch.fetch(root, "ukpn", DATASET, **{**DESCRIBE, "access": "Shared"})
+    assert not again.changed
+    assert dvc.meta(first.raw) == {**first.meta, "access": "Shared"}
+
+
+@pytest.mark.parametrize("body", [b"", b"<html>Sign in</html>", b"a,b\n"])
+def test_hub_file_that_is_empty_or_unreadable_is_refused(fake_hub, make_project, body):
+    fake_hub.add_file("levels", "Levels", "CSV", body=body)
+    root = make_project()
+    with pytest.raises(fetch.FetchError, match="stream/levels"):
+        get(root, dataset="levels", portal="stream")
+    assert [p for p in root.rglob("*") if "levels" in p.name] == []

@@ -117,6 +117,21 @@ def test_refresh_with_changed_data_updates_pin_and_table_and_keeps_the_old_versi
     assert dvc.cache_object(old).exists()
 
 
+def test_refresh_after_a_format_change_replaces_the_old_original(root, fake_ods):
+    server = fake_ods["ukpn"]
+    server.formats = ["csv"]
+    server.set_file(A, "csv", b"name;n\na;1\n", 1, "s1")
+    ok("add", f"ukpn/{A}", "--as", "areas")
+    server.formats = ["csv", "parquet"]
+    server.set_file(A, "parquet", sites(8), 8, "s2")
+    assert "areas: updated (8 records)" in ok("refresh", "areas")
+    assert count(root, "areas") == 8
+    assert sorted(p.name for p in (root / "data/raw/ukpn").glob(f"{A}*")) == [
+        f"{A}.parquet",
+        f"{A}.parquet.dvc",
+    ]
+
+
 def test_refresh_of_every_table_reports_each_outcome(root, fake_ods):
     ok("add", f"ukpn/{A}", "--as", "areas")
     ok("add", f"ukpn/{B}", "--as", "meters")
