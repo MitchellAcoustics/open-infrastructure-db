@@ -226,26 +226,31 @@ Product Contract preservation: changed with the user's confirmation. R13, R14 an
   - The team's shared location (R21) is a DVC remote.
 - KTD3. **Tidy and build run as a DVC pipeline, driven only through the tool's commands.** (session-settled: user-approved — chosen over the tool running tidy and build directly: DVC already tracks which datasets changed and reruns only those.) One tidy stage per dataset is generated with `foreach` from the dataset map in `infradb.yaml`, and one build stage creates the database. Tests during planning found four rules the pipeline must follow:
   - The build stage declares the dataset map as a parameter dependency, so removing a dataset rebuilds the database without it.
-  - The build stage declares no output. A DuckDB file is not byte-identical between builds, so declaring it would change `dvc.lock` on every rebuild. The build command forces the stage when the database file is missing.
+  - The build stage declares no output. A DuckDB file is not byte-identical between builds, so declaring it would change `dvc.lock` on every rebuild. The build command runs `dvc repro` for the tidy stages and then always forces the build stage alone with `dvc repro --force --single-item build`. DVC compares the stage with `dvc.lock`, which travels with git, so after a checkout or pull it would otherwise skip the build and leave the previous versions in the database.
   - The tidied Parquet files stay in the DVC cache. Marking them uncached did not keep them out of the run cache, so the storage cost is accepted and a fresh clone reuses them without re-tidying.
-  - A fresh clone must run `dvc checkout` before `dvc repro`, which otherwise fails on missing originals.
+  - A fresh clone must run `dvc checkout` before `dvc repro`, which otherwise fails on missing originals. Checkout, pull and push name the `data/raw` pointer files, because `push` uploads only originals and an untargeted checkout fails on tidied files the remote does not hold.
+  - Each tidy stage declares its dataset's entry in `infradb.yaml` as a parameter dependency. The entry carries the provenance values, so the run cache cannot hand one project a tidied file stamped with another project's retrieval date.
 - KTD4. **DVC is called through its command line from one module.** The Python API that can add, push and reproduce is undocumented, so the command line is the stable contract. `src/infradb/dvc.py` is the only place that runs it.
 - KTD5. **Each analysis project depends on the tool through its own `pyproject.toml` and `uv.lock`.** This pins the tidy rules a project was built with and puts `infradb` on the path for the pipeline's stage commands. Tidy stages depend on `uv.lock`, so upgrading the tool re-tidies the project's datasets.
+  - The project template names `infradb` as a git dependency on the tool's repository, pinned to the commit of the tool that ran `infradb init`. `infradb init --tool-source <path-or-url>` overrides it for development and for the test suite.
+  - `infradb init` is the only command run from a standalone install. Every other project command is run as `uv run infradb ...` inside the project, so the commands and the pipeline stages use the same locked tool and DVC versions.
 - KTD6. **Download format order is Parquet, then GeoJSON, then CSV, with geometry requested in EPSG:27700.** (session-settled: user-directed — chosen over CSV or GeoJSON first: Parquet was 20.7 MB against 50 MB, loaded in 0.1 s against 2 to 4 s, and arrived with typed columns and geometry already in EPSG:27700.) Other formats a portal offers are never used. ArcGIS feature services offer no Parquet, so they are queried as GeoJSON with `outSR=27700` in pages ordered by object ID, and the tool writes the pages to one newline-delimited GeoJSON file. That file is the archived original for those datasets.
 - KTD7. **A download is accepted only when its row count equals the count read from the portal immediately before the download.** One retry covers a dataset that changes mid-download. The file is downloaded to a temporary location outside the project and moved into place only after it passes, so a failure changes nothing (R18). An empty or header-only response from an Opendatasoft portal is reported as a missing or unauthorised key.
-- KTD8. **Refresh compares content, with a cheap check first.** If the portal's processing stamp (`data_processed` on Opendatasoft, `dataLastEditDate` on ArcGIS) equals the one in the pointer file, nothing is downloaded. Otherwise the tool downloads, and if the checksum equals the pinned one it leaves the pointer file untouched (AE8).
+- KTD8. **Refresh compares content, with a cheap check first.** If the portal's processing stamp (`data_processed` on Opendatasoft, `dataLastEditDate` on ArcGIS) equals the last one seen for the pinned checksum, nothing is downloaded. The last-seen stamp is kept in the machine's archive table (KTD11), with the pointer file's stamp as the fallback. Otherwise the tool downloads, and if the checksum equals the pinned one it updates the last-seen stamp and leaves the pointer file untouched (AE8).
 - KTD9. **Tidying follows fixed mechanical rules, and every decision is written to a schema file beside the tidied data.**
   - Column names become lower-case ASCII snake case with leading underscores removed. A collision gets a numeric suffix in published column order.
   - Provenance columns are `_company`, `_portal`, `_dataset` and `_retrieved`. The leading underscore cannot collide with a published column.
   - Types that arrive in Parquet are kept. Text from CSV is converted to a date or number only when every value converts and converts back to the same text.
-  - Geometry is stored as `GEOMETRY('EPSG:27700')`. Geometry that arrives in another reference system is transformed with `geometry_always_xy` set.
+  - Geometry is stored as `GEOMETRY('EPSG:27700')`. The source reference system is read from the export parameters in the pointer file's `meta` block and never inferred from the file, because the assembled feature-service file of KTD6 carries no reference-system tag. A transform runs, with `geometry_always_xy` set, only when the source is not EPSG:27700.
+  - Published names reach DuckDB only as quoted identifiers or bound parameters. Dataset identifiers and table names, including `--as` values, are validated against a restricted character set before they are used in a path, in `infradb.yaml` or in a stage command.
   - `data/tidy/<table>.schema.json` records each published name, new name, published type, stored type and the reason a column stayed as text. It is tracked in git, so a refresh shows schema drift as a diff. The catalogue reads published names from here to satisfy R9.
 - KTD10. **Validation is plain DuckDB SQL with pydantic result models, behind one `checks` module.** Seven validation libraries were run against DuckDB 2.0.1. None covered the lossless-conversion, nothing-lost or drift checks, and only plain SQL and dbt handled a geometry column with a reference system. The module boundary lets the later unified-model work add a schema library.
 - KTD11. **The catalogue is one DuckDB file per machine, refreshed by its own command.** Refreshing data (R7) never refreshes the catalogue. Each portal's listing is replaced only when its fetch succeeds, the age of each portal's listing is shown, and a dataset that disappears from a portal is kept and marked as removed. Search is a case-insensitive match over title, description, keywords and field names. A second table records every version archived on the machine, which answers "in the local archive" for R3.
 - KTD12. **Portals, companies and default sets are configuration.** `src/infradb/portals.yaml` names each portal, its connector type, its base address, and how a company and sector are assigned. `src/infradb/defaults.yaml` lists the default datasets for R16. A default must be openly licensed, describe assets or network geography, and not duplicate another default. For Cadent this means the national pipe dataset and never the per-local-authority copies.
   - On a single-company portal the company comes from the configuration.
+  - Each company's sector is set in the configuration: electricity for UK Power Networks and SP Energy Networks, gas for Cadent, water for every company on the Stream hub.
   - On the Stream hub the company is matched from the item's `source` and `accessInformation` fields against configured patterns, and is `unknown` when nothing matches.
-  - The access classification is the portal's own. For Cadent it is `Open` or `Shared`, derived from the licence and theme. Portals that publish no classification show `not classified by portal`.
+  - The access classification uses the portal's own terms. Cadent publishes no single field for it, so the connector computes `Open` or `Shared` from the licence and theme. Portals that publish no classification show `not classified by portal`.
 - KTD13. **Keys are stored per machine, outside every repository.** The tool reads a key from the environment variable `INFRADB_KEY_<PORTAL>`, then from a `keys.toml` file in the user configuration directory, created with owner-only permissions. Keys are sent in the `Authorization: Apikey` header and never in a URL, so they cannot reach logs, pointer files or recorded test fixtures. DVC's local config was the earlier proposal. It is per project, and the tool makes the portal requests, not DVC.
 - KTD14. **The project database is a disposable build output.** It is built to a temporary file and moved into place, is git-ignored, and is replaced on every build. Analysts keep their own tables in a separate database file and attach the project database read-only. Each build writes an `_infradb_tables` table listing every table's company, portal, dataset, retrieval date, checksum and record count.
 - KTD15. **Restore is all or nothing.** The tool looks for every pinned original in the machine cache, then the DVC remote, then a fresh download whose checksum must equal the pin. If any is unavailable it names them all and builds nothing (R14).
@@ -284,6 +289,8 @@ Commands and what they change:
 | `infradb search` / `infradb show` | Reads the catalogue (R2, R3) |
 | `infradb init <dir>` | Creates a project repository wired to the shared cache |
 | `infradb add <portal>/<dataset>` / `--defaults <company>` | Downloads, validates, archives, tidies and builds (F1) |
+| `infradb build` | Restores originals from the cache and reruns the pipeline to rebuild the database |
+| `infradb tidy <table>` | Tidies one original. Run by the pipeline's tidy stages, not by analysts |
 | `infradb refresh [<table>]` | Fetches changed versions for one or all datasets (F2) |
 | `infradb remove <table>` | Drops a dataset from the project and its database |
 | `infradb status` | Lists each table's pinned version, uncommitted pins and missing originals |
@@ -362,9 +369,9 @@ project.duckdb
 | U2 | Machine settings, portal registry and keys | `src/infradb/settings.py`, `src/infradb/portals.yaml` | U1 |
 | U3 | Opendatasoft connector | `src/infradb/connectors/opendatasoft.py` | U2 |
 | U4 | ArcGIS Hub connector | `src/infradb/connectors/arcgis_hub.py` | U3 |
-| U5 | Catalogue store, search and show | `src/infradb/catalogue.py` | U3 |
-| U6 | Download, validation and archiving | `src/infradb/fetch.py`, `src/infradb/dvc.py` | U3 |
-| U7 | Tidy step and checks | `src/infradb/tidy.py`, `src/infradb/checks.py` | U1 |
+| U5 | Catalogue store, search and show | `src/infradb/catalogue.py` | U3, U4 |
+| U6 | Download, validation and archiving | `src/infradb/fetch.py`, `src/infradb/dvc.py`, `src/infradb/checks.py` | U3, U5 |
+| U7 | Tidy step and checks | `src/infradb/tidy.py`, `src/infradb/checks.py` | U6 |
 | U8 | Project creation, pipeline and database build | `src/infradb/project.py`, `src/infradb/templates/` | U6, U7 |
 | U9 | Add, refresh, remove and status commands | `src/infradb/cli.py`, `src/infradb/project.py` | U5, U8 |
 | U10 | Restore and sharing | `src/infradb/restore.py` | U9 |
@@ -414,7 +421,7 @@ project.duckdb
   - A 401 response fails with a message naming the portal and the key.
   - A 429 response fails with the reset time.
   - A download is streamed to disk and never held whole in memory.
-- **Verification:** Connector tests pass from cassettes with no network access.
+- **Verification:** Connector tests pass from cassettes with no network access. Before U6 starts, the repository owner runs the first keyed check in the Verification Contract. If it fails, work stops until the key mechanism in KTD13 is corrected.
 
 ### U4. ArcGIS Hub connector
 
@@ -436,7 +443,7 @@ project.duckdb
 
 - **Goal:** A machine-wide catalogue an analyst can refresh, search and read.
 - **Requirements:** R1, R2, R3
-- **Dependencies:** U3
+- **Dependencies:** U3, U4
 - **Files:** `src/infradb/catalogue.py`, `src/infradb/cli.py`, `tests/test_catalogue.py`
 - **Approach:** Implement KTD11. `infradb search <words> [--company] [--sector] [--portal]` prints a table. `infradb show <portal>/<dataset>` prints the full entry of R3, with the published and stored column names when the dataset has been tidied on this machine. Both accept `--json`.
 - **Test scenarios:**
@@ -453,9 +460,9 @@ project.duckdb
 
 - **Goal:** Turn a catalogue entry into a validated original in a project, tracked by DVC, or fail without changing anything.
 - **Requirements:** R6, R18, R20
-- **Dependencies:** U3
+- **Dependencies:** U3, U5
 - **Files:** `src/infradb/fetch.py`, `src/infradb/dvc.py`, `src/infradb/checks.py`, `tests/test_fetch.py`, `tests/test_dvc.py`
-- **Approach:** `fetch.py` implements KTD7 using a row-count check from `checks.py`. `dvc.py` implements KTD4 and wraps `init`, `add`, `checkout`, `repro`, `push`, `pull`, `status` and the cache and remote settings. After a file passes, it is moved to `data/raw/<portal>/<dataset>.<ext>`, added with the `meta` block from KTD2, and recorded in the catalogue's archive table. Tests run real DVC in temporary git repositories.
+- **Approach:** `fetch.py` implements KTD7. This unit creates `checks.py` with the row-count check, and U7 extends it. `dvc.py` implements KTD4 and wraps `init`, `add`, `checkout`, `repro`, `push`, `pull`, `status` and the cache and remote settings. After a file passes, it is moved to `data/raw/<portal>/<dataset>.<ext>`, added with the `meta` block from KTD2, and recorded in the catalogue's archive table. Tests run real DVC in temporary git repositories.
 - **Test scenarios:**
   - A valid download ends as a raw file, a pointer file with the full `meta` block, and one object in the shared cache.
   - A header-only CSV for a dataset reporting 72,750 records fails naming the dataset and the missing key, and no raw file, pointer file or cache object is created. Covers AE9.
@@ -470,7 +477,7 @@ project.duckdb
 
 - **Goal:** Turn one original into a tidied Parquet file and its schema file by the rules in KTD9, and prove nothing was lost.
 - **Requirements:** R8, R9, R10, R11
-- **Dependencies:** U1
+- **Dependencies:** U6
 - **Files:** `src/infradb/tidy.py`, `src/infradb/checks.py`, `src/infradb/cli.py`, `tests/test_tidy.py`, `tests/test_checks.py`, `tests/fixtures/`
 - **Approach:** `infradb tidy <table>` is the command the pipeline's tidy stage runs. It reads the original with DuckDB by format, applies KTD9 and writes both outputs. CSV is read as all text with the Opendatasoft semicolon delimiter and a raised `max_line_size`. `checks.py` adds the checks of KTD10: equal row counts, every published column present, provenance columns non-null, geometry in EPSG:27700, and the lossless conversion test. A failed check fails the stage and writes no output. Use `fetchall`, since DuckDB 2.0 raises on a second query after `fetchone`.
 - **Test scenarios:**
@@ -480,11 +487,14 @@ project.duckdb
   - A CSV column of zero-padded identifiers stays text with values unchanged. Covers AE11.
   - A CSV date column with one invalid value stays text, and the schema file records the reason.
   - A CSV column of clean ISO dates becomes a date.
-  - A Parquet original in EPSG:27700 keeps its geometry type, and a GeoJSON original in longitude and latitude is transformed to EPSG:27700 with the expected easting and northing for a known point.
+  - A Parquet original in EPSG:27700 keeps its geometry type.
+  - A GeoJSON original recorded as longitude and latitude is transformed to EPSG:27700 with the expected easting and northing for a known point.
+  - A newline-delimited GeoJSON original recorded as EPSG:27700 keeps its coordinates unchanged for the same known point.
+  - A published column name containing a double quote and a semicolon is tidied without error.
   - A CSV with a geometry cell longer than 2 MB is read.
   - Every output row has all four provenance columns filled.
   - An original with zero rows tidies to an empty table with the right columns.
-- **Verification:** Tidy and checks tests pass on fixtures in all three formats.
+- **Verification:** Tidy and checks tests pass on Parquet, GeoJSON, newline-delimited GeoJSON and CSV fixtures.
 
 ### U8. Project creation, pipeline and database build
 
@@ -492,7 +502,7 @@ project.duckdb
 - **Requirements:** R12, R13, R15, R19, R20
 - **Dependencies:** U6, U7
 - **Files:** `src/infradb/project.py`, `src/infradb/templates/dvc.yaml`, `src/infradb/templates/gitignore`, `src/infradb/templates/pyproject.toml`, `src/infradb/cli.py`, `tests/test_project.py`
-- **Approach:** `init` creates the directory, runs `git init` when needed, runs `dvc init`, points DVC at the shared cache in local config, turns on DVC autostage, and writes the templates and an empty `infradb.yaml`. The pipeline template and the build follow KTD3, KTD5 and KTD14. `infradb.yaml` maps each table name to its raw path and catalogue identity. The default table name is `<portal>__<dataset>` in snake case with a repeated portal prefix removed, and `--as` overrides it. `infradb build` runs `dvc checkout` and then `dvc repro`.
+- **Approach:** `init` creates the directory, runs `git init` when needed, runs `dvc init`, points DVC at the shared cache in local config, turns on DVC autostage, and writes the templates and an empty `infradb.yaml`. The pipeline template and the build follow KTD3, KTD5 and KTD14. `infradb.yaml` maps each table name to its raw path and catalogue identity. The default table name is `<portal>__<dataset>` in snake case with a repeated portal prefix removed, and `--as` overrides it. `infradb build` follows the checkout and force rules of KTD3. Project commands fail naming both versions when the running `infradb` differs from the one in the project's `uv.lock`.
 - **Test scenarios:**
   - `init` in an empty directory yields a git repository with DVC configured and a build that succeeds with no tables.
   - `init` inside an existing git repository does not reinitialise it.
@@ -500,6 +510,9 @@ project.duckdb
   - Changing one original re-tidies only that dataset.
   - Removing a dataset from the map rebuilds the database without its table.
   - A build with a missing database file recreates it even when no dependency changed.
+  - After checking out a commit with different pointer files and `dvc.lock`, a build replaces the database with that commit's versions.
+  - Two projects that add the same bytes on different days each show their own retrieval date in `_retrieved`.
+  - A project command run from an `infradb` version other than the locked one fails naming both versions.
   - A second build with nothing changed leaves `dvc.lock` unmodified.
   - A failed tidy check leaves the previous database in place.
   - Two projects pinning different versions of one dataset each hold their own version after both build. Covers AE2.
@@ -525,6 +538,7 @@ project.duckdb
   - `refresh` with no table name processes every dataset and reports each outcome.
   - `remove` drops the table and leaves no pointer or tidied file behind.
   - `status` flags a pointer file with uncommitted changes and an original missing from the cache.
+  - `add` with an identifier or `--as` value containing a path separator or `..` is rejected.
   - Any project command run outside a project fails naming `infradb init`.
 - **Verification:** Command tests pass using connector cassettes and real DVC.
 
@@ -534,7 +548,7 @@ project.duckdb
 - **Requirements:** R14, R21
 - **Dependencies:** U9
 - **Files:** `src/infradb/restore.py`, `src/infradb/cli.py`, `tests/test_restore.py`
-- **Approach:** `restore` configures the shared cache if the clone lacks it, then follows KTD15. A fresh download repeats the format and export parameters recorded in the pointer file's `meta` block. When the pointer's tool version differs from the installed one, `restore` prints a warning. `remote set <url-or-path>` writes the DVC remote to the project's committed config, and `push` uploads the originals of the current pointer files.
+- **Approach:** `restore` configures the shared cache if the clone lacks it, then follows KTD15. A fresh download repeats the format and export parameters recorded in the pointer file's `meta` block. When the pointer's tool version differs from the installed one, `restore` prints a warning. `remote set <url-or-path>` writes the DVC remote to the project's committed config, and refuses a URL that embeds a username, password or token, naming DVC's git-ignored local config for remote credentials. `push` uploads the originals of the current pointer files.
 - **Test scenarios:**
   - A clone on a machine whose cache holds every pinned version restores with no network request. Covers F3.
   - A clone with an empty cache and a remote holding the versions restores from the remote. Covers AE12.
@@ -543,6 +557,7 @@ project.duckdb
   - With two versions unavailable, both are named in one failure.
   - Checking out an earlier commit and restoring yields that commit's versions.
   - `push` with no remote configured fails naming `remote set`.
+  - `remote set` with a URL containing a password is refused and nothing is written.
 - **Verification:** Restore tests pass with a local directory as the DVC remote.
 
 ### U11. First-release coverage, defaults and documentation
@@ -551,7 +566,7 @@ project.duckdb
 - **Requirements:** R15, R16, R17
 - **Dependencies:** U4, U10
 - **Files:** `src/infradb/portals.yaml`, `src/infradb/defaults.yaml`, `README.md`, `tests/test_defaults.py`, `tests/test_end_to_end.py`
-- **Approach:** Select each company's defaults from the live catalogue by the rule in KTD12 and list them in `defaults.yaml`. Anglian Water's are the company boundary, sewerage catchment and storm overflow datasets. `add --defaults <company>` adds each one and reports per-dataset outcomes without stopping at the first failure. The README covers installation, obtaining and storing keys, the commands, how pins and commits relate, attaching the project database read-only from an analyst's own database, sharing through a remote, and adding a company through configuration.
+- **Approach:** Select each company's defaults from the live catalogue by the rule in KTD12 and list them in `defaults.yaml`. Anglian Water's are the company boundary, sewerage catchment and storm overflow datasets. `add --defaults <company>` adds each one and reports per-dataset outcomes without stopping at the first failure. The README covers installation, obtaining and storing keys, running project commands with `uv run`, the commands, how pins and commits relate, attaching the project database read-only from an analyst's own database, sharing through a remote, and adding a company through configuration.
 - **Test scenarios:**
   - Every identifier in `defaults.yaml` exists in the recorded catalogue for its portal.
   - No Cadent default is a per-local-authority dataset.
@@ -579,7 +594,7 @@ Keyed checks, which need real portal keys:
 - A `Shared` Cadent dataset loads with a key that has access.
 - The Cadent national pipe dataset, about 2.3 million records, downloads completely and passes the row-count check.
 
-A failed keyed check is fixed before release or recorded in the README as a known limit.
+The first check is a gate on U3 and must pass. A failure of either of the other two is fixed before release or recorded in the README as a known limit.
 
 ---
 
