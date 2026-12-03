@@ -70,6 +70,17 @@ def test_init_keeps_the_last_rule_of_an_existing_gitignore(make_project, tmp_pat
     assert (root / ".gitignore").read_text().splitlines()[0] == "*.secret"
 
 
+def test_init_from_a_local_checkout_installs_it_editable(make_project, tmp_path):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    project.init(tmp_path / "local", str(checkout))
+    text = (tmp_path / "local" / "pyproject.toml").read_text()
+    assert f'infradb = {{ path = "{checkout}", editable = true }}' in text
+    project.init(tmp_path / "remote", "https://example.com/infradb.git")
+    text = (tmp_path / "remote" / "pyproject.toml").read_text()
+    assert 'infradb = { git = "https://example.com/infradb.git" }' in text
+
+
 def test_init_twice_is_refused(make_project):
     root = make_project()
     with pytest.raises(project.ProjectError, match="already an infradb project"):

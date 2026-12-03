@@ -53,6 +53,13 @@ $ REPO=https://github.com/mitchellacoustics/open-infrastructure-db
 $ uvx --from git+$REPO infradb init my-analysis --tool-source $REPO
 ```
 
+To try it from a local clone of this repository, create the project beside the clone. The
+project then runs your checkout as it is, including edits you make to it:
+
+```console
+$ uv run infradb init ../my-analysis --tool-source .
+```
+
 Then query the database with any DuckDB client:
 
 ```sql

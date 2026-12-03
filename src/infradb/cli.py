@@ -195,7 +195,7 @@ def init(
     tool_source: str = typer.Option(
         None,
         "--tool-source",
-        help="Path or git URL to install infradb from, instead of the PyPI release.",
+        help="Git URL, or path to a local checkout (installed editable), to use instead of PyPI.",
     ),
 ) -> None:
     """Create a project: a git repository that pins datasets and builds one database."""

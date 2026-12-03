@@ -117,7 +117,9 @@ def init(root: Path, tool_source: str | None = None) -> None:
     if tool_source:
         requirement = "infradb"
         is_url = "://" in tool_source or tool_source.startswith("git@")
-        where = f'git = "{tool_source}"' if is_url else f'path = "{Path(tool_source).resolve()}"'
+        # A local checkout is installed editable, so the project runs the code as it is edited.
+        local = f'path = "{Path(tool_source).resolve()}", editable = true'
+        where = f'git = "{tool_source}"' if is_url else local
         sources = f"\n[tool.uv.sources]\ninfradb = {{ {where} }}\n"
     files = {
         "pyproject.toml": _template("pyproject.toml.template").format(
