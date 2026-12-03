@@ -106,3 +106,105 @@ class FakeOpendatasoft(FakeServer):
                 return 404, {}, b""
             return 200, {"Content-Type": "application/octet-stream"}, body
         return 404, {}, b""
+
+
+class FakeArcgisHub(FakeServer):
+    """An ArcGIS Hub with its feature services and file items on the same server."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.items: dict[str, dict] = {}
+        self.layers: dict[str, list[dict]] = {}  # service name -> layer infos
+        self.features: dict[tuple[str, int], list[dict]] = {}
+        self.files: dict[str, bytes] = {}
+        self.max_page = 2000
+
+    def add_service(self, item_id: str, title: str, layers: list[dict], **props) -> None:
+        name = f"svc{len(self.layers)}"
+        self.layers[name] = []
+        for index, layer in enumerate(layers):
+            features = layer.pop("features", [])
+            self.features[(name, index)] = features
+            self.layers[name].append(
+                {
+                    "id": index,
+                    "name": layer.get("name", f"layer{index}"),
+                    "geometryType": layer.get("geometryType", "esriGeometryPoint"),
+                    "objectIdField": "FID",
+                    "maxRecordCount": self.max_page,
+                    "fields": [{"name": n} for n in layer.get("fields", ["FID", "NAME"])],
+                    "editingInfo": {"dataLastEditDate": layer.get("edited", 1736952914011)},
+                }
+            )
+        self._add_item(
+            item_id, title, "Feature Service", url=f"{self.url}/{name}/FeatureServer", **props
+        )
+
+    def add_file(self, item_id: str, title: str, kind: str, body: bytes = b"", **props) -> None:
+        self._add_item(item_id, title, kind, url=None, **props)
+        self.files[item_id] = body
+
+    def _add_item(self, item_id: str, title: str, kind: str, **props) -> None:
+        self.items[item_id] = {
+            "id": item_id,
+            "type": "Feature",
+            "properties": {
+                "title": title,
+                "type": kind,
+                "access": "public",
+                "license": "CC-BY-4.0",
+                "modified": 1796311607000,
+                "snippet": f"About {title}",
+                "tags": [],
+                "source": None,
+                "accessInformation": None,
+                **props,
+            },
+        }
+
+    def handle(self, path: str, query: dict, headers: dict) -> tuple[int, dict, bytes]:
+        search = "/api/search/v1/collections/dataset/items"
+        if path == search:
+            if "sortBy" not in query:
+                return self.json({"error": "sortBy is required"}, 400)
+            limit = int(query["limit"][0])
+            start = int(query.get("startindex", ["1"])[0])
+            items = list(self.items.values())
+            return self.json(
+                {"numberMatched": len(items), "features": items[start - 1 : start - 1 + limit]}
+            )
+        if path.startswith(search + "/"):
+            item = self.items.get(path[len(search) + 1 :])
+            return self.json(item) if item else (404, {}, b"")
+        if path.startswith("/content/") and path.endswith("/data"):
+            return 200, {}, self.files[path.split("/")[2]]
+        parts = [p for p in path.split("/") if p]
+        if len(parts) >= 2 and parts[0] in self.layers and parts[1] == "FeatureServer":
+            name = parts[0]
+            if parts[2:] == ["layers"]:
+                return self.json({"layers": self.layers[name], "tables": []})
+            index = int(parts[2])
+            if len(parts) == 3:
+                return self.json(self.layers[name][index])
+            features = self.features[(name, index)]
+            if query.get("returnCountOnly") == ["true"]:
+                return self.json({"count": len(features)})
+            if query.get("orderByFields") != ["FID"] or query.get("outSR") != ["27700"]:
+                return self.json({"error": {"code": 400, "details": ["invalid parameters"]}})
+            offset = int(query.get("resultOffset", ["0"])[0])
+            size = min(int(query.get("resultRecordCount", ["2000"])[0]), self.max_page)
+            page = features[offset : offset + size]
+            payload = {"type": "FeatureCollection", "features": page}
+            if offset + size < len(features):
+                payload["properties"] = {"exceededTransferLimit": True}
+            return self.json(payload)
+        return 404, {}, b""
+
+
+def point_feature(fid: int, x: float = 530000.0, y: float = 180000.0, **props) -> dict:
+    return {
+        "type": "Feature",
+        "id": fid,
+        "geometry": {"type": "Point", "coordinates": [x + fid, y + fid]},
+        "properties": {"FID": fid, "NAME": f"site {fid}", **props},
+    }

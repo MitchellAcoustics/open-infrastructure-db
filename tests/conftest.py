@@ -51,3 +51,22 @@ def json_dumps(value) -> str:
     import json
 
     return json.dumps(value)
+
+
+@pytest.fixture
+def fake_hub(monkeypatch):
+    """A fake Stream hub registered as portal 'stream'."""
+    from infradb import settings
+    from infradb.connectors import arcgis_hub
+    from tests.fakeportal import FakeArcgisHub
+
+    server = FakeArcgisHub()
+    monkeypatch.setattr(arcgis_hub, "CONTENT_URL", f"{server.url}/content")
+    portal = settings.load_portals()["stream"].model_copy(update={"url": server.url})
+    entry = portal.model_dump(exclude={"name"}, exclude_none=True)
+    path = settings.user_portals_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = path.read_text() if path.exists() else "portals:\n"
+    path.write_text(existing + f"  stream: {json_dumps(entry)}\n")
+    yield server
+    server.close()
