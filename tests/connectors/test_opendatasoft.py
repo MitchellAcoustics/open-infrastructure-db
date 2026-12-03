@@ -27,7 +27,7 @@ def test_listing_returns_every_dataset_with_its_details(fake_ods):
     assert la.sector == "electricity"
     assert la.has_geometry
     assert la.formats == ["parquet", "shp", "geojson", "csv"]
-    assert entries["ukpn-smart-meter-installation-volumes"].formats == ["parquet", "csv"]
+    assert entries["ukpn-rota-load-disconnection"].formats == ["parquet", "csv"]
 
 
 def test_cadent_classification_comes_from_licence_and_theme(fake_ods):
