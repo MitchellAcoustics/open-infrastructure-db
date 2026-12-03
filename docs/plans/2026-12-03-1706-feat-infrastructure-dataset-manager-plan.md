@@ -217,7 +217,7 @@ flowchart TB
 
 ## Planning Contract
 
-Product Contract preservation: changed with the user's confirmation. R13, R14 and R20 now describe per-dataset pointer files and a shared archive in place of a single lock file, R21 and AE12 add sharing of originals, and projects are required to be git repositories.
+Product Contract preservation: changed with the user's confirmation. R13, R14 and R20 now describe per-dataset pointer files and a shared archive in place of a single lock file, R21, AE12 and AE13 add sharing of originals with restricted datasets pushed only on request, and projects are required to be git repositories.
 
 ### Key Technical Decisions
 
@@ -608,7 +608,7 @@ The first check is a gate on U3 and must pass. A failure of either of the other 
 - Lint, format and type gates pass in CI on the branch.
 - AE1 to AE13 are each covered by a named test.
 - The live portal tests have passed once against all four companies.
-- The keyed checks have been run, and each has passed or is recorded in the README.
+- The keyed checks have been run. The first has passed, and each of the other two has passed or is recorded in the README.
 - The README takes a new user from a fresh clone to a query across two companies' tables.
 - The Stream byte-stability result is recorded in the README.
 - No code from abandoned approaches, unused modules or debugging output remains in the diff.
