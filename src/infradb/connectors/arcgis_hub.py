@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from infradb import http
 from infradb.connectors.base import (
     BNG,
@@ -155,7 +157,9 @@ class ArcgisHubConnector:
 
     def download(self, dataset_id: str, plan: FetchPlan, target: Path) -> None:
         if plan.format == "csv":
-            response = http.get(self._client, self.portal, f"{CONTENT_URL}/{dataset_id}/data")
+            # The file is served by ArcGIS Online, not the hub, so no portal key is sent.
+            with httpx.Client(timeout=300, follow_redirects=True) as plain:
+                response = http.get(plain, self.portal, f"{CONTENT_URL}/{dataset_id}/data")
             target.write_bytes(response.content)
             return
         url, layer = self._layer(dataset_id)
