@@ -16,3 +16,38 @@ def isolated_machine(tmp_path_factory, monkeypatch):
     dvc.get_key.cache_clear()
     yield machine
     dvc.get_key.cache_clear()
+
+
+@pytest.fixture
+def ods_records():
+    import json
+    from pathlib import Path
+
+    return json.loads((Path(__file__).parent / "fixtures/ods/datasets.json").read_text())
+
+
+@pytest.fixture
+def fake_ods(ods_records):
+    """A fake UKPN portal and a fake Cadent portal, registered as 'ukpn' and 'cadent'."""
+    from infradb import settings
+    from tests.fakeportal import FakeOpendatasoft
+
+    servers = {name: FakeOpendatasoft(ods_records[name]) for name in ("ukpn", "cadent")}
+    packaged = settings.load_portals()
+    lines = ["portals:"]
+    for name, server in servers.items():
+        portal = packaged[name].model_copy(update={"url": server.url})
+        entry = portal.model_dump(exclude={"name"}, exclude_none=True)
+        lines.append(f"  {name}: {json_dumps(entry)}")
+    path = settings.user_portals_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+    yield servers
+    for server in servers.values():
+        server.close()
+
+
+def json_dumps(value) -> str:
+    import json
+
+    return json.dumps(value)
