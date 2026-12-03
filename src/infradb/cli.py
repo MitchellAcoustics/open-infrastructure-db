@@ -11,6 +11,7 @@ import typer
 from typer.core import TyperGroup
 
 from infradb import __version__, catalogue, dvc, project, settings
+from infradb import restore as restoring
 from infradb.errors import InfradbError
 
 
@@ -287,3 +288,47 @@ def status() -> None:
         typer.echo("No datasets yet. Add one with: infradb add <portal>/<dataset>")
         return
     typer.echo(_table(["TABLE", "DATASET", "RETRIEVED", "CHECKSUM", "POINTER", "ARCHIVED"], rows))
+
+
+@app.command()
+def restore() -> None:
+    """Fetch the exact pinned version of every dataset and rebuild the database."""
+    root = project.find_root()
+    result = restoring.restore(root)
+    for warning in result.warnings:
+        typer.echo(f"Warning: {warning}", err=True)
+    for label, names in (
+        ("this machine's archive", result.from_archive),
+        ("the shared location", result.from_remote),
+        ("the portals", result.from_portal),
+    ):
+        if names:
+            typer.echo(f"From {label}: {', '.join(names)}")
+    typer.echo(f"Built {root / project.DATABASE}")
+
+
+@remote_app.command("set")
+def remote_set(
+    location: str = typer.Argument(..., help="URL or path of the team's shared storage."),
+) -> None:
+    """Set where this project's originals are shared, in the committed DVC config."""
+    root = project.find_root()
+    restoring.set_remote(root, location)
+    typer.echo(f"Shared location set to {location}")
+    _to_commit(root)
+
+
+@app.command()
+def push(
+    include_restricted: bool = typer.Option(
+        False,
+        "--include-restricted",
+        help="Also upload datasets that are not openly licensed. Check who can read the "
+        "shared location first.",
+    ),
+) -> None:
+    """Upload the pinned originals to the team's shared location."""
+    result = restoring.push(project.find_root(), include_restricted)
+    typer.echo(f"Uploaded: {', '.join(result.uploaded) or 'nothing'}")
+    for item in result.skipped:
+        typer.echo(f"Skipped restricted dataset {item}. Upload it with --include-restricted.")

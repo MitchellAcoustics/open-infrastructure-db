@@ -16,6 +16,8 @@ from infradb.errors import InfradbError
 from infradb.settings import Portal
 
 REMOTE_PREFIX = "infradb-"
+# The project remote that holds a team's shared originals.
+SHARED_REMOTE = "shared"
 KEY_PREFIX = "Apikey "
 
 
@@ -137,8 +139,7 @@ def add(root: Path, raw: Path) -> None:
 def checkout(root: Path, *raws: Path) -> None:
     """Put the pinned version of each original back in the working tree."""
     if raws:
-        targets = [str(pointer_path(raw).relative_to(root)) for raw in raws]
-        run("checkout", "--force", *targets, cwd=root)
+        run("checkout", "--force", *_pointers(root, raws), cwd=root)
 
 
 def remove(root: Path, raw: Path) -> None:
@@ -150,3 +151,27 @@ def repro(root: Path, *stages: str, force: bool = False, single: bool = False) -
     """Run pipeline stages whose inputs changed, or regardless when forced."""
     flags = (["--force"] if force else []) + (["--single-item"] if single else [])
     run("repro", *flags, *stages, cwd=root)
+
+
+def _pointers(root: Path, raws: tuple[Path, ...]) -> list[str]:
+    return [str(pointer_path(raw).relative_to(root)) for raw in raws]
+
+
+def default_remote(root: Path) -> str | None:
+    """The project's shared location for originals, if one is set."""
+    return run("config", "core.remote", cwd=root, check=False).stdout.strip() or None
+
+
+def set_default_remote(root: Path, location: str) -> None:
+    run("remote", "add", "--default", "--force", SHARED_REMOTE, location, cwd=root)
+
+
+def fetch(root: Path, *raws: Path) -> None:
+    """Copy what the shared location holds of these originals into the machine's archive."""
+    if raws:
+        run("fetch", *_pointers(root, raws), cwd=root, check=False)
+
+
+def push(root: Path, *raws: Path) -> None:
+    if raws:
+        run("push", *_pointers(root, raws), cwd=root)

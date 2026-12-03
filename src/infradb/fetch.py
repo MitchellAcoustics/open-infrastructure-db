@@ -39,16 +39,22 @@ def fetch(
     licence: str | None,
     access: str,
     expect_checksum: str | None = None,
+    expect_format: str | None = None,
 ) -> Fetched:
     """Bring a dataset's current data into the project as a validated, pinned original.
 
     On any failure the project is left exactly as it was. With `expect_checksum`, data that
-    differs from that pin counts as a failure.
+    differs from that pin counts as a failure, as does a change of download format.
     """
     portal = settings.get_portal(portal_name)
     connector = connector_for(portal)
     ref = f"{portal_name}/{dataset_id}"
     plan = connector.fetch_plan(dataset_id)
+    if expect_format and plan.format != expect_format:
+        raise FetchError(
+            f"Dataset '{ref}' was pinned as {expect_format} but would now download as "
+            f"{plan.format}, so the pinned version cannot be downloaded again."
+        )
     raw = raw_path(root, portal_name, dataset_id, plan.extension)
     pointer = dvc.pointer_path(raw)
     before = pointer.read_text(encoding="utf-8") if pointer.exists() else None
