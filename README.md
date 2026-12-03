@@ -1,1 +1,253 @@
-# open-infrastructure-db
+# infradb
+
+`infradb` finds, downloads and versions open data published by UK infrastructure companies,
+and builds the datasets you choose into one DuckDB database per project.
+
+It covers four companies in this release:
+
+| Company | Sector | Portal name | Portal |
+|---|---|---|---|
+| UK Power Networks | electricity | `ukpn` | ukpowernetworks.opendatasoft.com |
+| SP Energy Networks | electricity | `spen` | spenergynetworks.opendatasoft.com |
+| Cadent | gas | `cadent` | cadentgas.opendatasoft.com |
+| Anglian Water | water | `stream` | streamwaterdata.co.uk (the Stream hub, shared by the water companies) |
+
+What it does:
+
+- **Catalogue.** Lists every dataset on those portals so you can search them offline.
+- **Download and pin.** Downloads a dataset, checks that every record arrived, and pins the
+  exact version in a small pointer file that you commit to git.
+- **Tidy.** Renames columns to snake case, stores geometry in British National Grid
+  (EPSG:27700) and adds four columns saying where each row came from. It never changes a
+  value, and it records every renamed column.
+- **Build.** Loads the tidied tables into `infrastructure.duckdb`.
+- **Restore.** Rebuilds the same database, byte for byte from the same originals, on another
+  machine or from an older commit.
+
+It does not merge datasets from different companies into a common schema. Each dataset
+becomes its own table.
+
+## Requirements
+
+- [uv](https://docs.astral.sh/uv/) and git.
+- Python 3.13 or later (uv installs it for you).
+- Network access on first use: DuckDB downloads its spatial extension once.
+
+## Quick start
+
+```console
+$ uvx infradb catalogue refresh                 # list what the portals publish (about 30 s)
+$ uvx infradb search overhead lines --company "UK Power Networks"
+$ uvx infradb init my-analysis                  # create a project
+$ cd my-analysis
+$ uv run infradb keys set ukpn                  # once per machine, see "Keys" below
+$ uv run infradb add ukpn/ukpn-33kv-overhead-lines
+$ uv run infradb add --defaults "Anglian Water"
+$ git add -A && git commit -m "Pin first datasets"
+```
+
+Until `infradb` is published on PyPI, install it from this repository instead:
+
+```console
+$ REPO=https://github.com/mitchellacoustics/open-infrastructure-db
+$ uvx --from git+$REPO infradb init my-analysis --tool-source $REPO
+```
+
+Then query the database with any DuckDB client:
+
+```sql
+INSTALL spatial; LOAD spatial;
+ATTACH 'my-analysis/infrastructure.duckdb' AS infra (READ_ONLY);
+
+-- Which storm overflows lie within 100 m of a 33 kV overhead line?
+SELECT o.id, l._company
+FROM infra.stream__anglian_water_storm_overflow_activity o
+JOIN infra.ukpn__33kv_overhead_lines l ON ST_DWithin(o.geom, l.geo_shape, 100);
+```
+
+Attach it read-only from your own analysis database, as above. `infradb build` replaces the
+file, so keep your own tables elsewhere.
+
+## Keys
+
+The Opendatasoft portals (`ukpn`, `spen`, `cadent`) return an empty file to anyone without an
+API key. Register on the portal, create a key under your account's API keys page, then store
+it once per machine:
+
+```console
+$ uv run infradb keys set ukpn
+API key for ukpn (ukpowernetworks.opendatasoft.com): ········
+```
+
+The key is saved in DVC's user-level config file, readable only by you, and is sent in the
+`Authorization` header. It is never written into a project, a URL or a log. The Stream hub
+needs no key.
+
+Some datasets are published under a sharing agreement rather than an open licence. The
+catalogue shows these with access `Shared`, and `infradb show` says whether your key can
+read them. Request access on the portal first.
+
+## Projects
+
+`infradb init <dir>` creates a git repository holding:
+
+| File | Purpose | Commit it? |
+|---|---|---|
+| `infradb.yaml` | Which dataset each table is built from | yes |
+| `data/raw/<portal>/<dataset>.<ext>.dvc` | Pointer file: checksum and provenance of one original | yes |
+| `data/tidy/<table>.schema.json` | Published and stored name and type of every column | yes |
+| `dvc.yaml`, `dvc.lock` | The tidy and build pipeline, and what it last produced | yes |
+| `pyproject.toml`, `uv.lock` | The exact `infradb` release the project uses | yes |
+| `data/raw/...`, `data/tidy/*.parquet` | The data itself | no (git-ignored) |
+| `infrastructure.duckdb` | The database | no (git-ignored) |
+
+Run project commands with `uv run infradb ...` from inside the project. That runs the
+`infradb` release locked in the project's `uv.lock`, so everyone on the project tidies data
+the same way. A command refuses to run if a different version is used.
+
+No command commits for you. Each one ends by listing the files to commit. **A commit is a
+version of your whole dataset collection:** check out any commit, run
+`uv run infradb restore`, and you have the database as it was then.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `infradb catalogue refresh [--portal P]` | List the portals' datasets into this machine's catalogue |
+| `infradb search <words> [--company] [--sector] [--portal] [--json]` | Search titles, descriptions, keywords and field names |
+| `infradb show <portal>/<dataset> [--json]` | Everything known about one dataset, and whether it is archived here |
+| `infradb init <dir>` | Create a project |
+| `infradb add <portal>/<dataset> [--as TABLE]` | Download, validate, pin and build one dataset |
+| `infradb add --defaults "<company>"` | Add a company's default datasets |
+| `infradb refresh [TABLE]` | Take newer data when the portal has it and it validates |
+| `infradb remove <TABLE>` | Drop a table and its files |
+| `infradb build` | Rebuild the database from the pinned originals |
+| `infradb status` | Each table's pin, whether it is committed, and whether its data is on this machine |
+| `infradb restore` | Fetch the exact pinned versions and rebuild |
+| `infradb remote set <url-or-path>` | Set the team's shared location for originals |
+| `infradb push [--include-restricted]` | Upload pinned originals to the shared location |
+| `infradb keys set <portal>` | Store a portal API key on this machine |
+
+### What a download guarantees
+
+- The row count of the downloaded file equals the count the portal reported just before the
+  download. A mismatch is retried once, then fails.
+- A failed download or a failed check leaves the project exactly as it was: the earlier
+  pointer file, original and table stay in place.
+- `refresh` asks the portal whether the dataset changed before downloading. If the portal
+  re-published identical data, the pointer file is left untouched.
+
+### What tidying changes
+
+- Column names become lower-case ASCII snake case. Two names that collide get `_2`, `_3`.
+- Geometry is stored as `GEOMETRY('EPSG:27700')`. Opendatasoft data arrives in longitude and
+  latitude and is transformed. Stream data is requested in EPSG:27700.
+- `_company`, `_portal`, `_dataset` and `_retrieved` are added to every row.
+- Types are kept as published. A CSV column becomes a number or date only if every value
+  converts and reads back identically, so `007` stays text. The schema file says why a
+  column stayed text.
+
+Formats are tried in the order Parquet, shapefile, GeoJSON, CSV, and the first one the
+dataset offers is used.
+
+## Restoring and sharing
+
+Originals are kept once per machine in a shared archive, so two projects that pin the same
+version store it once. `infradb restore` looks for each pinned version, by checksum, in:
+
+1. this machine's archive,
+2. the team's shared location, if one is set,
+3. the portal, accepting the download only if its checksum equals the pin.
+
+If any version cannot be found, restore names every missing dataset, builds nothing and
+leaves an existing database untouched. Portals overwrite their data when it changes, so
+step 3 only works until the publisher's next update. Set a shared location to be safe:
+
+```console
+$ uv run infradb remote set s3://our-bucket/infradb     # or a path on a shared drive
+$ uv run infradb push
+```
+
+The shared location is a [DVC remote](https://dvc.org/doc/user-guide/data-management/remote-storage)
+and is written to the project's committed `.dvc/config`. Do not put credentials in it:
+`remote set` refuses a location that contains any. Store them in DVC's git-ignored local
+config, for example `dvc remote modify --local shared password <password>`.
+
+`push` uploads openly licensed originals only. Datasets with access `Shared` are skipped and
+named, because not everyone who can read the shared location may be entitled to them. Use
+`--include-restricted` only when everyone with read access to that location is covered by
+the sharing agreement. A colleague restoring without the restricted originals is told which
+datasets need their own key.
+
+## Default datasets
+
+`infradb add --defaults "<company>"` adds that company's openly licensed asset and network
+geography, listed in [`src/infradb/defaults.yaml`](src/infradb/defaults.yaml):
+
+- **UK Power Networks:** licence boundaries, grid, primary and secondary sites, overhead
+  lines at every voltage, poles and towers.
+- **SP Energy Networks:** licence boundaries, primary substation areas, transmission
+  substations and circuits. Its line and point asset datasets are published under a
+  shared-data licence, so they are not defaults.
+- **Cadent:** the national gas pipe dataset (about 2.3 million pipes) and above-ground
+  assets. The per-local-authority copies of the pipe data are never defaults.
+- **Anglian Water:** supply and wastewater boundaries, sewerage catchments and storm
+  overflows.
+
+## Adding a company or portal
+
+Portals are configuration. To add an Opendatasoft portal, or to name another water company
+on the Stream hub, create `portals.yaml` in the `infradb` config directory
+(`~/.config/infradb/` on Linux) with the same shape as
+[`src/infradb/portals.yaml`](src/infradb/portals.yaml):
+
+```yaml
+portals:
+  nged:
+    type: opendatasoft
+    url: https://connecteddata.nationalgrid.co.uk
+    company: National Grid Electricity Distribution
+    sector: electricity
+    formats: [parquet, shp, geojson, csv]
+```
+
+A `defaults.yaml` beside it adds default sets in the same way. A portal that is neither
+Opendatasoft nor an ArcGIS Hub needs a new connector in `src/infradb/connectors/`.
+
+The catalogue and archive live in the user data directory (`~/.local/share/infradb/` on
+Linux). Set `INFRADB_HOME` to put them elsewhere, for example on a larger disk.
+
+## Known limits
+
+- **Stream downloads are assembled by the tool.** A Stream layer is fetched page by page
+  and written as one newline-delimited GeoJSON file. Two downloads of the same unchanged
+  layer were byte-identical when tested on 2026-12-03 (Anglian Water storm overflows, 1,439
+  features, and sewerage catchments, 1,142 features), so restore-from-portal works for
+  Stream while the layer is unchanged. Esri does not promise this.
+- **Stream record counts** are not in the catalogue listing. They are read when a dataset
+  is added.
+- **Shared datasets** were tested with one Cadent dataset the test key could read
+  (`cadent-timeline`). Cadent's shared pipe datasets need access that key did not have.
+- **File Geodatabase items** on the Stream hub are catalogued but cannot be added.
+- Opendatasoft exports always arrive in longitude and latitude, because the download tool
+  (DVC) drops the query string that would ask for another reference system. The transform
+  to EPSG:27700 is done by DuckDB and matched the portal's own EPSG:27700 export to the
+  millimetre when tested.
+
+## Development
+
+```console
+$ uv sync --locked
+$ uv run ruff check && uv run ruff format --check
+$ uv run pyrefly check
+$ uv run pytest              # offline, against local fake portals
+$ uv run pytest -m live      # against the real portals; needs keys stored on this machine
+```
+
+Releases are published to PyPI by `.github/workflows/release.yml` when a `v*` tag is
+pushed, after the repository owner approves the run in the `pypi` environment.
+
+## Licence
+
+See [LICENSE](LICENSE). Each dataset keeps its publisher's licence, which `infradb show`
+reports.
