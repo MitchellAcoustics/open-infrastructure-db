@@ -41,6 +41,8 @@ class CatalogueEntry(BaseModel):
     company: str
     sector: str
     has_geometry: bool = False
+    # Whether the key used for the listing could read the data, when the portal says.
+    readable: bool | None = None
 
     @property
     def ref(self) -> str:

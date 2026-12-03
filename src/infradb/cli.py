@@ -158,6 +158,12 @@ def show(
         ("Sector", entry.sector),
         ("Licence", entry.licence or "not stated"),
         ("Access", entry.access),
+        (
+            "Readable",
+            {True: "yes", False: "no, not with this machine's key", None: "not stated"}[
+                entry.readable
+            ],
+        ),
         ("Records", "not stated" if entry.records_count is None else str(entry.records_count)),
         ("Last updated", entry.updated or "not stated"),
         ("Formats", ", ".join(entry.formats)),

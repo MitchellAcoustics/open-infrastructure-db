@@ -49,6 +49,13 @@ class OpendatasoftConnector:
 
     def state(self, dataset_id: str) -> DatasetState:
         record = http.get_json(self._client, self.portal, f"{API}/catalog/datasets/{dataset_id}")
+        if record.get("data_visible") is False:
+            raise http.PortalError(
+                f"Dataset '{self.portal.name}/{dataset_id}' is listed but its data is not "
+                f"readable with this machine's key for portal '{self.portal.name}'. Request "
+                f"access on the portal, or set a key that has it: "
+                f"infradb keys set {self.portal.name}"
+            )
         meta = record["metas"]["default"]
         return DatasetState(
             records_count=meta.get("records_count"), stamp=meta.get("data_processed")
@@ -94,6 +101,7 @@ class OpendatasoftConnector:
             company=self.portal.company or "unknown",
             sector=self.portal.sector,
             has_geometry=has_geometry,
+            readable=record.get("data_visible"),
         )
 
     def _access(self, licence: str | None, meta: dict[str, Any]) -> str:

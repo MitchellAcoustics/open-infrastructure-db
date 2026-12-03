@@ -56,6 +56,7 @@ def test_header_only_file_fails_naming_dataset_and_key_and_leaves_nothing(fake_o
     server.formats = ["csv"]
     server.set_file(DATASET, "csv", b"a;b;c\n1;2;3\n", 72750, "s1")
     server.keyed[DATASET] = "secret"
+    server.reports_visibility = False
     root = make_project()
     with pytest.raises(fetch.FetchError) as failure:
         get(root)
@@ -152,3 +153,14 @@ def test_data_that_differs_from_an_expected_pin_is_refused(fake_ods, make_projec
     with pytest.raises(fetch.FetchError, match="no longer matches the pinned version"):
         get(root, expect_checksum="0" * 32)
     assert not list((root / "data").rglob("*.parquet*"))
+
+
+def test_dataset_the_key_cannot_read_is_refused_before_any_download(fake_ods, make_project):
+    server = fake_ods["ukpn"]
+    server.set_file(DATASET, "parquet", sites(5), 5, "s1")
+    server.keyed[DATASET] = "secret"
+    root = make_project()
+    with pytest.raises(http.PortalError, match="not readable with this machine's key"):
+        get(root)
+    assert not [path for path in server.requests if "/exports/parquet" in path]
+    assert not (root / "data").exists()

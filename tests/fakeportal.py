@@ -65,8 +65,14 @@ class FakeOpendatasoft(FakeServer):
         self.keyed: dict[str, str] = {}  # dataset id -> key that unlocks its data
         # dataset id -> record counts to report on the next requests, before the true one
         self.wrong_counts: dict[str, list[int]] = {}
+        # Whether single-dataset answers say if the caller's key can read the data.
+        self.reports_visibility = True
         self.status: int | None = None  # force every response to this status
         self.status_headers: dict[str, str] = {}
+
+    def _authorised(self, dataset_id: str, headers: dict) -> bool:
+        needed = self.keyed.get(dataset_id)
+        return needed is None or headers.get("Authorization") == f"Apikey {needed}"
 
     def set_file(self, dataset_id: str, fmt: str, body: bytes, records: int, stamp: str) -> None:
         self.files[(dataset_id, fmt)] = body
@@ -92,6 +98,8 @@ class FakeOpendatasoft(FakeServer):
             return 404, {}, b""
         if len(parts) == 1:
             record = copy.deepcopy(self.datasets[dataset_id])
+            if self.reports_visibility:
+                record["data_visible"] = self._authorised(dataset_id, headers)
             if self.wrong_counts.get(dataset_id):
                 record["metas"]["default"]["records_count"] = self.wrong_counts[dataset_id].pop(0)
             return self.json(record)
@@ -102,9 +110,7 @@ class FakeOpendatasoft(FakeServer):
             return self.json({"links": links})
         if parts[1] == "exports":
             fmt = parts[2]
-            needed = self.keyed.get(dataset_id)
-            authorised = headers.get("Authorization") == f"Apikey {needed}"
-            if needed and not authorised:
+            if not self._authorised(dataset_id, headers):
                 # The real portals answer 200 with a header-only or near-empty file.
                 return 200, {}, b"a;b;c\n" if fmt == "csv" else b"PAR1\n\n"
             body = self.files.get((dataset_id, fmt))
