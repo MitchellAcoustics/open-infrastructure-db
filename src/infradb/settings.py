@@ -10,12 +10,14 @@ import platformdirs
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
+from infradb.errors import InfradbError
+
 CONNECTOR_TYPES = ("opendatasoft", "arcgis_hub")
 UNKNOWN_COMPANY = "unknown"
 NOT_CLASSIFIED = "not classified by portal"
 
 
-class SettingsError(Exception):
+class SettingsError(InfradbError):
     """A problem with machine settings or the portal registry."""
 
 

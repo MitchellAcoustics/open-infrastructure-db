@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from infradb.errors import InfradbError
 from infradb.settings import Portal
 
 # File extension used for the archived original of each download format.
@@ -19,6 +20,10 @@ EXTENSIONS = {
 }
 WGS84 = "OGC:CRS84"
 BNG = "EPSG:27700"
+
+
+class FormatError(InfradbError):
+    """A dataset is not published in any format the tool reads."""
 
 
 class CatalogueEntry(BaseModel):
@@ -80,7 +85,7 @@ def choose_format(preferred: list[str], offered: list[str], dataset: str) -> str
     for name in preferred:
         if name in offered:
             return name
-    raise ValueError(
+    raise FormatError(
         f"Dataset '{dataset}' offers none of the supported formats ({', '.join(preferred)}). "
         f"It offers: {', '.join(sorted(offered)) or 'nothing'}."
     )

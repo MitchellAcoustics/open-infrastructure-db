@@ -1,6 +1,7 @@
 import pytest
 
 from infradb import dvc, http, settings
+from infradb.connectors.base import FormatError
 from infradb.connectors.opendatasoft import OpendatasoftConnector
 
 
@@ -61,7 +62,7 @@ def test_falls_back_through_the_configured_order(fake_ods):
     fake_ods["ukpn"].formats = ["csv", "json"]
     assert connector("ukpn").fetch_plan("ukpn-local-authorities").format == "csv"
     fake_ods["ukpn"].formats = ["xlsx"]
-    with pytest.raises(ValueError, match="none of the supported formats"):
+    with pytest.raises(FormatError, match="none of the supported formats"):
         connector("ukpn").fetch_plan("ukpn-local-authorities")
 
 

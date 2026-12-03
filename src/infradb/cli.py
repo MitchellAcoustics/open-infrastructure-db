@@ -2,11 +2,30 @@
 
 from __future__ import annotations
 
-import typer
+import json
+from datetime import UTC, datetime
+from typing import Any
 
-from infradb import __version__, dvc, settings
+import typer
+from typer.core import TyperGroup
+
+from infradb import __version__, catalogue, dvc, settings
+from infradb.errors import InfradbError
+
+
+class _Group(TyperGroup):
+    """Turns the tool's own failures into a one-line message and exit status 1."""
+
+    def invoke(self, ctx: Any) -> Any:
+        try:
+            return super().invoke(ctx)
+        except InfradbError as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(1) from exc
+
 
 app = typer.Typer(
+    cls=_Group,
     help="Find, download and version open data from UK infrastructure companies.",
     no_args_is_help=True,
     pretty_exceptions_enable=False,
@@ -41,3 +60,118 @@ def keys_set(portal: str = typer.Argument(..., help="Portal name, for example uk
     key = typer.prompt(f"API key for {target.name} ({target.host})", hide_input=True)
     dvc.set_key(target, key.strip())
     typer.echo(f"Key for {target.name} stored in {dvc.user_config_path()}")
+
+
+def _age(moment: datetime | None) -> str:
+    if moment is None:
+        return "never"
+    seconds = (datetime.now(UTC) - moment).total_seconds()
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            number = int(seconds // size)
+            return f"{number} {unit}{'s' if number != 1 else ''} ago"
+    return "just now"
+
+
+def _listing_line(listing: catalogue.Listing) -> str:
+    line = f"{listing.portal}: {listing.count} datasets, listed {_age(listing.listed_at)}"
+    if listing.error:
+        line += f". Latest refresh failed {_age(listing.failed_at)}: {listing.error}"
+    return line
+
+
+def _table(headers: list[str], rows: list[list[str]]) -> str:
+    widths = [max(len(str(cell)) for cell in column) for column in zip(headers, *rows, strict=True)]
+    lines = [
+        "  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip()
+        for row in [headers, *rows]
+    ]
+    return "\n".join(lines)
+
+
+@catalogue_app.command("refresh")
+def catalogue_refresh(
+    portal: list[str] = typer.Option(None, "--portal", help="Only this portal. Repeatable."),
+) -> None:
+    """List every dataset on the covered portals into this machine's catalogue."""
+    outcomes = catalogue.refresh(portal or None)
+    for outcome in outcomes:
+        typer.echo(_listing_line(outcome))
+    if any(outcome.error for outcome in outcomes):
+        raise typer.Exit(1)
+
+
+@app.command()
+def search(
+    words: list[str] = typer.Argument(None, help="Words that must all appear."),
+    company: str = typer.Option(None, "--company", help="Only this company."),
+    sector: str = typer.Option(None, "--sector", help="Only this sector."),
+    portal: str = typer.Option(None, "--portal", help="Only this portal."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON."),
+) -> None:
+    """Search the catalogue by title, description, keywords and field names."""
+    if catalogue.is_empty():
+        raise InfradbError("The catalogue is empty. Fill it with: infradb catalogue refresh")
+    found = catalogue.search(words or [], company=company, sector=sector, portal=portal)
+    if as_json:
+        typer.echo(json.dumps([item.model_dump(mode="json") for item in found], indent=2))
+        return
+    rows = [
+        [
+            item.entry.ref,
+            item.entry.title[:60],
+            item.entry.company,
+            item.entry.access,
+            "" if item.entry.records_count is None else str(item.entry.records_count),
+            "yes" if item.versions else "no",
+            "removed from portal" if item.removed else "",
+        ]
+        for item in found
+    ]
+    if rows:
+        typer.echo(
+            _table(["DATASET", "TITLE", "COMPANY", "ACCESS", "RECORDS", "ARCHIVED", "NOTE"], rows)
+        )
+    typer.echo(f"{len(rows)} dataset{'s' if len(rows) != 1 else ''} found.")
+    for listing in catalogue.listings():
+        if portal is None or listing.portal == portal:
+            typer.echo(_listing_line(listing))
+
+
+@app.command()
+def show(
+    ref: str = typer.Argument(..., help="<portal>/<dataset>"),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON."),
+) -> None:
+    """Show everything the catalogue holds about one dataset."""
+    found = catalogue.get(ref)
+    if as_json:
+        typer.echo(found.model_dump_json(indent=2))
+        return
+    entry = found.entry
+    lines = [
+        ("Dataset", entry.ref + ("  (removed from portal)" if found.removed else "")),
+        ("Title", entry.title),
+        ("Company", entry.company),
+        ("Sector", entry.sector),
+        ("Licence", entry.licence or "not stated"),
+        ("Access", entry.access),
+        ("Records", "not stated" if entry.records_count is None else str(entry.records_count)),
+        ("Last updated", entry.updated or "not stated"),
+        ("Formats", ", ".join(entry.formats)),
+        ("Spatial", "yes" if entry.has_geometry else "no"),
+        ("Keywords", ", ".join(entry.keywords)),
+        ("Fields", ", ".join(entry.fields)),
+        ("Description", entry.description),
+    ]
+    for label, value in lines:
+        typer.echo(f"{label + ':':<14}{value}")
+    if found.versions:
+        typer.echo("In the archive on this machine:")
+        for version in found.versions:
+            typer.echo(
+                f"  retrieved {version.retrieved:%Y-%m-%d %H:%M} UTC, {version.format}, "
+                f"{version.records_count} records, checksum {version.checksum}"
+            )
+    else:
+        typer.echo("Not in the archive on this machine.")

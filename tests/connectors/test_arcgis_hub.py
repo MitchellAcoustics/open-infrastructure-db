@@ -4,6 +4,7 @@ import pytest
 
 from infradb import settings
 from infradb.connectors.arcgis_hub import ArcgisHubConnector
+from infradb.connectors.base import FormatError
 from tests.fakeportal import point_feature
 
 
@@ -78,5 +79,5 @@ def test_file_geodatabase_is_catalogued_but_cannot_be_fetched(fake_hub):
     fake_hub.add_file("gdb", "Supply area", "File Geodatabase")
     [entry] = connector().list_entries()
     assert entry.formats == ["unsupported: File Geodatabase"]
-    with pytest.raises(ValueError, match="stream/gdb.*File Geodatabase.*unsupported"):
+    with pytest.raises(FormatError, match="stream/gdb.*File Geodatabase.*unsupported"):
         connector().fetch_plan("gdb")

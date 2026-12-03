@@ -9,7 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from infradb import http
-from infradb.connectors.base import BNG, CatalogueEntry, DatasetState, FetchPlan, choose_format
+from infradb.connectors.base import (
+    BNG,
+    CatalogueEntry,
+    DatasetState,
+    FetchPlan,
+    FormatError,
+    choose_format,
+)
 from infradb.settings import UNKNOWN_COMPANY, Portal
 
 SEARCH = "/api/search/v1/collections/dataset/items"
@@ -141,8 +148,8 @@ class ArcgisHubConnector:
             return FetchPlan(
                 format=choose_format(self.portal.formats, offered, ref), method="download"
             )
-        except ValueError as exc:
-            raise ValueError(
+        except FormatError as exc:
+            raise FormatError(
                 f"Dataset '{ref}' is a {kind}, which is an unsupported format."
             ) from exc
 

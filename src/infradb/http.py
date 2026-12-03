@@ -8,10 +8,11 @@ import httpx
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from infradb import dvc
+from infradb.errors import InfradbError
 from infradb.settings import Portal
 
 
-class PortalError(Exception):
+class PortalError(InfradbError):
     """A portal refused or failed a request."""
 
 

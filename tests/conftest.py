@@ -1,6 +1,8 @@
 import pytest
 
-from infradb import dvc
+from infradb import dvc, settings
+
+LOAD_ALL_PORTALS = settings.load_portals
 
 
 @pytest.fixture(autouse=True)
@@ -14,6 +16,14 @@ def isolated_machine(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GIT_COMMITTER_NAME", "Test")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "test@example.com")
     dvc.get_key.cache_clear()
+
+    # Once a test registers fake portals, the real ones are hidden so nothing reaches the network.
+    def load_fakes_only():
+        portals = LOAD_ALL_PORTALS()
+        fakes = {name: p for name, p in portals.items() if "//127.0.0.1" in p.url}
+        return fakes or portals
+
+    monkeypatch.setattr(settings, "load_portals", load_fakes_only)
     yield machine
     dvc.get_key.cache_clear()
 
@@ -29,11 +39,10 @@ def ods_records():
 @pytest.fixture
 def fake_ods(ods_records):
     """A fake UKPN portal and a fake Cadent portal, registered as 'ukpn' and 'cadent'."""
-    from infradb import settings
     from tests.fakeportal import FakeOpendatasoft
 
     servers = {name: FakeOpendatasoft(ods_records[name]) for name in ("ukpn", "cadent")}
-    packaged = settings.load_portals()
+    packaged = LOAD_ALL_PORTALS()
     lines = ["portals:"]
     for name, server in servers.items():
         portal = packaged[name].model_copy(update={"url": server.url})
@@ -56,13 +65,12 @@ def json_dumps(value) -> str:
 @pytest.fixture
 def fake_hub(monkeypatch):
     """A fake Stream hub registered as portal 'stream'."""
-    from infradb import settings
     from infradb.connectors import arcgis_hub
     from tests.fakeportal import FakeArcgisHub
 
     server = FakeArcgisHub()
     monkeypatch.setattr(arcgis_hub, "CONTENT_URL", f"{server.url}/content")
-    portal = settings.load_portals()["stream"].model_copy(update={"url": server.url})
+    portal = LOAD_ALL_PORTALS()["stream"].model_copy(update={"url": server.url})
     entry = portal.model_dump(exclude={"name"}, exclude_none=True)
     path = settings.user_portals_path()
     path.parent.mkdir(parents=True, exist_ok=True)

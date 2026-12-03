@@ -10,13 +10,14 @@ from pathlib import Path
 
 import platformdirs
 
+from infradb.errors import InfradbError
 from infradb.settings import Portal
 
 REMOTE_PREFIX = "infradb-"
 KEY_PREFIX = "Apikey "
 
 
-class DvcError(Exception):
+class DvcError(InfradbError):
     """A DVC command failed. Carries its output."""
 
 
