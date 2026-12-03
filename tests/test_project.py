@@ -87,6 +87,14 @@ def test_init_twice_is_refused(make_project):
         project.init(root)
 
 
+def test_database_is_written_in_a_format_duckdb_1_5_tools_can_open(ukpn, make_project):
+    root = make_project()
+    project.add(root, "ukpn/ukpn-local-authorities", "areas")
+    header = (root / project.DATABASE).read_bytes()[:20]
+    assert header[8:12] == b"DUCK"
+    assert int.from_bytes(header[12:20], "little") == 68
+
+
 def test_two_datasets_build_into_two_joinable_tables(ukpn, make_project):
     root = make_project()
     assert project.add(root, f"ukpn/{A}") == "ukpn__local_authorities"

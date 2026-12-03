@@ -244,6 +244,10 @@ Linux). Set `INFRADB_HOME` to put them elsewhere, for example on a larger disk.
   to EPSG:27700 is done by DuckDB and matched the portal's own EPSG:27700 export to the
   millimetre when tested.
 
+- **The database needs DuckDB 1.5 or later to open.** It is written in the DuckDB 1.5 file
+  format, so tools that embed DuckDB 1.5 can read it as well as DuckDB 2. A tool that embeds
+  an older DuckDB reports that the file was "created with a newer version" and cannot open it.
+
 ## Development
 
 ```console

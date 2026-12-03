@@ -182,14 +182,24 @@ def tidy_table(root: Path, table: str) -> None:
     )
 
 
+# DuckDB 2 writes a file format that tools embedding DuckDB 1.x (editors, database browsers)
+# cannot open. This is the oldest format that keeps the reference system in the geometry type.
+STORAGE_VERSION = "v1.5.0"
+
+
 def write_database(root: Path) -> None:
     """Load every tidied table into a new database file, then swap it into place."""
     datasets = load_map(root)
     target = root / DATABASE
     partial = root / f"{DATABASE}.partial"
     partial.unlink(missing_ok=True)
-    con = readers.connect(str(partial))
+    con = readers.connect()
     try:
+        con.execute(
+            f"ATTACH {readers.literal(str(partial))} AS built "
+            f"(STORAGE_VERSION {readers.literal(STORAGE_VERSION)})"
+        )
+        con.execute("USE built")
         con.execute(
             f"CREATE TABLE {TABLE_LIST} (table_name VARCHAR, company VARCHAR, portal VARCHAR, "
             "dataset VARCHAR, retrieved TIMESTAMPTZ, checksum VARCHAR, records_count BIGINT)"
