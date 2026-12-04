@@ -93,7 +93,7 @@ class CatalogueInUse(InfradbError):
     """Another program holds the catalogue file open."""
 
 
-def _in_use(path: Path, exc: duckdb.Error) -> CatalogueInUse | None:
+def in_use(path: Path, exc: duckdb.Error) -> CatalogueInUse | None:
     """The error to show when `exc` means another connection holds the file, else None."""
     message = str(exc)
     other_process = isinstance(exc, duckdb.IOException) and "Could not set lock" in message
@@ -207,8 +207,8 @@ def _open() -> Generator[duckdb.DuckDBPyConnection]:
         _prepare(path)
         con = duckdb.connect(str(path))
     except duckdb.Error as exc:
-        if in_use := _in_use(path, exc):
-            raise in_use from exc
+        if in_use_error := in_use(path, exc):
+            raise in_use_error from exc
         raise
     try:
         con.execute(SCHEMA)

@@ -1,9 +1,12 @@
+import duckdb
 import pytest
 from typer.testing import CliRunner
 
+import infradb
 from infradb import dvc, project, readers, settings
 from infradb.cli import app
 from tests.data import sites
+from tests.test_catalogue import write_old_catalogue
 
 runner = CliRunner()
 A, B = "ukpn-local-authorities", "ukpn-smart-meter-installation-volumes"
@@ -214,3 +217,46 @@ def test_project_commands_outside_a_project_name_init(command, tmp_path, monkeyp
     result = run(*command)
     assert result.exit_code == 1
     assert "infradb init" in result.output
+
+
+def test_connect_joins_project_tables_to_the_catalogue(root):
+    ok("add", f"ukpn/{A}")
+    con = infradb.connect()
+    try:
+        title = con.execute(
+            "SELECT d.title FROM _infradb_tables t "
+            "JOIN catalogue.datasets d ON d.portal = t.portal AND d.dataset_id = t.dataset"
+        ).fetchall()
+        assert title == [
+            ("Local Authorities and County Councils within UK Power Networks licence areas",)
+        ]
+        assert con.execute("SELECT count(*) FROM ukpn__local_authorities").fetchone()[0] == 5
+        with pytest.raises(duckdb.Error):
+            con.execute("CREATE TABLE mine (i INTEGER)")
+        with pytest.raises(duckdb.Error):
+            con.execute("CREATE TABLE catalogue.mine (i INTEGER)")
+    finally:
+        con.close()
+
+
+def test_connect_converts_a_catalogue_from_the_previous_version(root):
+    ok("add", f"ukpn/{A}")
+    settings.catalogue_path().unlink()
+    write_old_catalogue()
+    con = infradb.connect(root)
+    try:
+        refs = con.execute("SELECT ref FROM catalogue.datasets").fetchall()
+    finally:
+        con.close()
+    assert refs == [("ukpn/old-substations",)]
+
+
+def test_connect_outside_a_project_says_so(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(project.ProjectError, match="not inside an infradb project"):
+        infradb.connect()
+
+
+def test_connect_before_the_first_build_names_the_build_command(root):
+    with pytest.raises(project.ProjectError, match="infradb build"):
+        infradb.connect()
