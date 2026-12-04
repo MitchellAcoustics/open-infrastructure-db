@@ -124,7 +124,7 @@ version of your whole dataset collection:** check out any commit, run
 | `infradb search` | Search the catalogue by title, description, keywords and field names. |
 | `infradb show` | Show everything the catalogue holds about one dataset. |
 | `infradb init` | Create a project: a git repository that pins datasets and builds one database. |
-| `infradb build` | Rebuild the project database from the pinned originals. |
+| `infradb build` | Rebuild the project database from the pinned originals! |
 | `infradb tidy` | Tidy one dataset's original into its Parquet file. Run by the pipeline. |
 | `infradb add` | Download a dataset, pin its version and build it into the project database. |
 | `infradb refresh` | Take newer data from the portals, when there is any and it validates. |
@@ -274,9 +274,15 @@ $ uv run pytest -m live      # against the real portals; needs keys stored on th
 ```
 
 The commands table above and `docs/commands.md` are generated from the help text in
-`src/infradb/cli.py`. After changing a command or its help, run
-`uv run python scripts/command_docs.py` and commit the result. CI fails if they are out of
-date.
+`src/infradb/cli.py`. Turn on the commit hook once per clone and they are regenerated and
+added to any commit that touches the CLI:
+
+```console
+$ git config core.hooksPath .githooks
+```
+
+Without the hook, run `uv run python scripts/command_docs.py` after changing a command or
+its help, and commit the result. CI fails if they are out of date.
 
 Releases are published to PyPI by `.github/workflows/release.yml` when a `v*` tag is
 pushed, after the repository owner approves the run in the `pypi` environment.
