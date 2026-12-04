@@ -190,11 +190,6 @@ def tidy_table(root: Path, table: str) -> None:
     )
 
 
-# DuckDB 2 writes a file format that tools embedding DuckDB 1.x (editors, database browsers)
-# cannot open. This is the oldest format that keeps the reference system in the geometry type.
-STORAGE_VERSION = "v1.5.0"
-
-
 def write_database(root: Path) -> None:
     """Load every tidied table into a new database file, then swap it into place."""
     datasets = load_map(root)
@@ -205,7 +200,7 @@ def write_database(root: Path) -> None:
     try:
         con.execute(
             f"ATTACH {readers.literal(str(partial))} AS built "
-            f"(STORAGE_VERSION {readers.literal(STORAGE_VERSION)})"
+            f"(STORAGE_VERSION {readers.literal(readers.STORAGE_VERSION)})"
         )
         con.execute("USE built")
         con.execute(

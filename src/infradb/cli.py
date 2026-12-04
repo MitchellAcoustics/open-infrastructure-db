@@ -14,7 +14,7 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from typer.core import TyperGroup
 
-from infradb import __version__, catalogue, dvc, progress, project, settings
+from infradb import __version__, catalogue, dvc, progress, project, readers, settings
 from infradb import restore as restoring
 from infradb.errors import InfradbError
 
@@ -36,7 +36,9 @@ app = typer.Typer(
     no_args_is_help=True,
     pretty_exceptions_enable=False,
 )
-catalogue_app = typer.Typer(help="Refresh the machine-wide catalogue of portal datasets.")
+catalogue_app = typer.Typer(
+    help="Refresh the machine-wide catalogue of portal datasets, or open it in other tools."
+)
 keys_app = typer.Typer(help="Store portal API keys on this machine.")
 remote_app = typer.Typer(help="Configure the team's shared location for originals.")
 app.add_typer(catalogue_app, name="catalogue")
@@ -138,6 +140,22 @@ def catalogue_refresh(
         typer.echo(_listing_line(outcome))
     if any(outcome.error for outcome in outcomes):
         raise typer.Exit(1)
+
+
+@catalogue_app.command("attach")
+def catalogue_attach() -> None:
+    """Print the SQL that opens the catalogue, and its datasets view, in any DuckDB client."""
+    path = catalogue.prepare()
+    typer.echo(f"Catalogue: {path}")
+    typer.echo("Run this in DuckDB, DBeaver or any other DuckDB client:")
+    typer.echo(f"ATTACH {readers.literal(str(path))} AS catalogue (READ_ONLY);")
+    typer.echo("SELECT * FROM catalogue.datasets;")
+    typer.echo(
+        "While a client holds the catalogue open, infradb commands that use it fail. "
+        "Run DETACH catalogue; or close that connection first."
+    )
+    if catalogue.is_empty():
+        typer.echo("The catalogue is empty. Fill it with: infradb catalogue refresh")
 
 
 @app.command()
