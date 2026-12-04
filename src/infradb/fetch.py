@@ -25,7 +25,6 @@ class Fetched(BaseModel):
     meta: dict
     # False when the portal served the bytes that were already pinned.
     changed: bool
-    # Whether the saved metadata record was created or rewritten.
     metadata_changed: bool = False
 
 

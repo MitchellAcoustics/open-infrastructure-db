@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -81,6 +82,11 @@ def text(value: object) -> str | None:
     if value in (None, ""):
         return None
     return str(value)
+
+
+def unique_text(values: Iterable[object]) -> list[str]:
+    """Published values as text, in order, without empty values or repeats."""
+    return list(dict.fromkeys(str(value) for value in values if value not in (None, "")))
 
 
 class DatasetState(BaseModel):

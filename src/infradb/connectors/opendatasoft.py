@@ -17,6 +17,7 @@ from infradb.connectors.base import (
     FetchPlan,
     choose_format,
     text,
+    unique_text,
 )
 from infradb.settings import NOT_CLASSIFIED, UNKNOWN_COMPANY, Portal
 
@@ -148,10 +149,11 @@ def describe(portal: Portal, dataset_id: str, record: dict[str, Any]) -> Dataset
     default = metas.get("default") or {}
     dublin = metas.get("dublin-core") or {}
     custom = metas.get("custom") or {}
-    subject: list[str] = []
-    for source in (default.get("keyword"), default.get("theme"), dublin.get("subject")):
-        values = source if isinstance(source, list) else [source]
-        subject += [str(v) for v in values if v not in (None, "") and str(v) not in subject]
+    subject = unique_text(
+        value
+        for source in (default.get("keyword"), default.get("theme"), dublin.get("subject"))
+        for value in (source if isinstance(source, list) else [source])
+    )
     coverage = (
         text(dublin.get("spatial"))
         or text(dublin.get("coverage"))

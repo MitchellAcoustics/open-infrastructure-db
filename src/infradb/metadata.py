@@ -19,7 +19,10 @@ def path(root: Path, portal: str, dataset_id: str) -> Path:
 
 
 def text(file: Path) -> str | None:
-    return file.read_text(encoding="utf-8") if file.exists() else None
+    try:
+        return file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
 
 
 def record(file: Path) -> dict[str, Any] | None:

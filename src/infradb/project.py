@@ -27,14 +27,13 @@ from infradb import (
     tidy,
 )
 from infradb.connectors import connector_for, describe
-from infradb.connectors.base import DatasetInfo
+from infradb.connectors.base import ColumnInfo, DatasetInfo
 from infradb.errors import InfradbError
 
 MAP_FILE = "infradb.yaml"
 DATABASE = "infrastructure.duckdb"
 TABLE_LIST = "_infradb_tables"
 COLUMN_LIST = "_infradb_columns"
-# What the columns infradb adds to every table hold.
 PROVENANCE_COMMENTS = {
     "_company": "The company that published the dataset this row came from.",
     "_portal": "The portal the dataset was retrieved from.",
@@ -245,7 +244,8 @@ def write_database(root: Path) -> None:
             parquet = readers.literal(str(tidy_path(root, table)))
             con.execute(f"CREATE TABLE {name} AS SELECT * FROM read_parquet({parquet})")
             info = _dataset_info(root, entry)
-            pinned = dvc.meta(root / entry.raw)
+            pointer = dvc.read_pointer(root / entry.raw)
+            pinned = pointer.get("meta") or {}
             con.execute(
                 f"INSERT INTO {TABLE_LIST} SELECT ?, ?, ?, ?, ?, ?, count(*), "
                 f"?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM {name}",
@@ -255,7 +255,7 @@ def write_database(root: Path) -> None:
                     entry.portal,
                     entry.dataset,
                     entry.retrieved,
-                    dvc.checksum(root / entry.raw),
+                    pointer["outs"][0]["md5"],
                     info.title,
                     info.description,
                     info.publisher,
@@ -296,11 +296,9 @@ def _describe_columns(
     name = readers.identifier(table)
     stored = con.execute(f"DESCRIBE {name}").fetchall()
     for position, (column, stored_type, *_) in enumerate(stored, start=1):
-        described = portal.get(published.get(column, ""))
-        label = described.label if described else None
-        description = PROVENANCE_COMMENTS.get(column) or (
-            described.description if described else None
-        )
+        described = portal.get(published.get(column, "")) or ColumnInfo(published="")
+        label = described.label
+        description = PROVENANCE_COMMENTS.get(column) or described.description
         con.execute(
             f"INSERT INTO {COLUMN_LIST} VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
@@ -310,7 +308,7 @@ def _describe_columns(
                 published.get(column),
                 label,
                 description,
-                described.type if described else None,
+                described.type,
                 stored_type,
             ],
         )
@@ -397,7 +395,7 @@ def add(root: Path, ref: str, table: str | None = None) -> str:
     except BaseException:
         save_map(root, datasets)
         dvc.remove(root, fetched.raw)
-        metadata.restore(metadata.path(root, portal, dataset_id), None)
+        metadata.path(root, portal, dataset_id).unlink(missing_ok=True)
         raise
     return table
 
@@ -438,7 +436,6 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     stamp = connector.state(entry.dataset).stamp
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
     if stamp is not None and stamp == seen:
-        # A portal can correct a description without touching the data.
         if metadata.capture(record, connector, entry.dataset):
             return _metadata_updated(root, table, record, record_before)
         return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
@@ -519,7 +516,7 @@ def remove(root: Path, table: str) -> None:
     entry = datasets.pop(table)
     save_map(root, datasets)
     dvc.remove(root, root / entry.raw)
-    metadata.restore(metadata.path(root, entry.portal, entry.dataset), None)
+    metadata.path(root, entry.portal, entry.dataset).unlink(missing_ok=True)
     tidy_path(root, table).unlink(missing_ok=True)
     schema_path(root, table).unlink(missing_ok=True)
     # DVC leaves the ignore rule of a stage output behind when its stage goes.

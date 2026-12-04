@@ -19,6 +19,7 @@ from infradb.connectors.base import (
     FormatError,
     choose_format,
     text,
+    unique_text,
 )
 from infradb.settings import UNKNOWN_COMPANY, Portal
 
@@ -237,10 +238,7 @@ def describe(portal: Portal, dataset_id: str, record: dict[str, Any]) -> Dataset
     title = text(item.get("title"))
     if title and record.get("layer_count", 0) > 1 and layer.get("name"):
         title = f"{title} - {layer['name']}"
-    subject: list[str] = []
-    for value in [*(item.get("tags") or []), *(item.get("categories") or [])]:
-        if value not in (None, "") and str(value) not in subject:
-            subject.append(str(value))
+    subject = unique_text([*(item.get("tags") or []), *(item.get("categories") or [])])
     return DatasetInfo(
         title=title,
         description=text(item.get("description")) or text(item.get("snippet")),
