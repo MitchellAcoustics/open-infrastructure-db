@@ -16,6 +16,8 @@ CONNECTOR_TYPES = ("opendatasoft", "arcgis_hub")
 UNKNOWN_COMPANY = "unknown"
 NOT_CLASSIFIED = "not classified by portal"
 OPEN_ACCESS = ("Open", "public", NOT_CLASSIFIED)
+# Recorded for data that an anonymous visitor cannot read, when the portal gives no label.
+KEY_REQUIRED = "key required"
 
 
 def is_restricted(access: str | None) -> bool:

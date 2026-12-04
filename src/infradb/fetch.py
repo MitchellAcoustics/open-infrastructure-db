@@ -71,13 +71,13 @@ def fetch(
             )
         retrieved = datetime.now(UTC)
         if before and found == pinned:
+            # The same version keeps the terms it was first retrieved under.
             pointer.write_text(before, encoding="utf-8")
             meta = dvc.meta(raw)
-            if (meta.get("licence"), meta.get("access")) != (licence, access):
-                # Same data, but the portal has reclassified it.
-                meta = {**meta, "licence": licence, "access": access}
-                dvc.write_meta(raw, meta)
         else:
+            if not settings.is_restricted(access) and connector.needs_key(dataset_id):
+                # Data that only a key can read was not published openly, whatever its licence.
+                access = settings.KEY_REQUIRED
             meta = {
                 "portal": portal_name,
                 "dataset": dataset_id,

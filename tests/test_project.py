@@ -87,6 +87,25 @@ def test_init_twice_is_refused(make_project):
         project.init(root)
 
 
+def test_init_can_be_run_again_after_locking_dependencies_failed(
+    make_project, tmp_path, monkeypatch
+):
+    stub = project.lock_dependencies
+
+    def fail(root):
+        raise project.ProjectError("uv lock failed")
+
+    monkeypatch.setattr(project, "lock_dependencies", fail)
+    root = tmp_path / "project"
+    with pytest.raises(project.ProjectError, match="uv lock failed"):
+        project.init(root)
+    monkeypatch.setattr(project, "lock_dependencies", stub)
+    project.init(root)
+    assert (root / ".gitignore").read_text().count("/infrastructure.duckdb\n") == 1
+    project.build(root)
+    assert tables(root) == ["_infradb_tables"]
+
+
 def test_database_is_written_in_a_format_duckdb_1_5_tools_can_open(ukpn, make_project):
     root = make_project()
     project.add(root, "ukpn/ukpn-local-authorities", "areas")

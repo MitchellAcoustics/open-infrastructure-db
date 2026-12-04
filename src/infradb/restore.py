@@ -84,7 +84,7 @@ def restore(root: Path) -> Restored:
                 failures.append(
                     f"- {entry.ref} (table {table}) is restricted ('{access}') and is not shared "
                     f"by default. It needs your own key with access to it: "
-                    f"infradb keys set {entry.portal}"
+                    f"infradb keys set {entry.portal}. The download failed with: {exc}"
                 )
             else:
                 failures.append(f"- {entry.ref} (table {table}): {exc}")

@@ -133,6 +133,26 @@ def test_reclassified_dataset_is_no_longer_pushed_after_refresh(root, ukpn, tmp_
     assert result.skipped == [f"areas (ukpn/{A}, access 'Shared')"]
 
 
+def reclassify(dataset, access):
+    with catalogue._open() as con:
+        con.execute(
+            "UPDATE entries SET entry = json_merge_patch(entry, ?) WHERE dataset_id = ?",
+            [f'{{"access": "{access}"}}', dataset],
+        )
+
+
+def test_version_retrieved_as_open_stays_open_when_the_dataset_is_later_restricted(
+    root, ukpn, tmp_path
+):
+    restore.set_remote(root, str(tmp_path / "shared"))
+    raw = root / project.load_map(root)["areas"].raw
+    retrieved_as = dvc.meta(raw)["access"]
+    reclassify(A, "Shared")
+    assert project.refresh(root, "areas")[0].result == "unchanged"
+    assert dvc.meta(raw)["access"] == retrieved_as
+    assert restore.push(root).skipped == []
+
+
 def test_clone_restores_from_a_portal_still_serving_the_same_bytes(root, ukpn):
     commit(root)
     copy = clone(root)
@@ -221,6 +241,7 @@ def test_missing_restricted_original_needs_the_analysts_own_access(with_shared, 
     message = str(failure.value)
     assert f"cadent/{SHARED} (table pipes) is restricted ('Shared')" in message
     assert "your own key with access" in message and "infradb keys set cadent" in message
+    assert "The download failed with: " in message and "Request access on the portal" in message
     assert "areas" not in message
 
 

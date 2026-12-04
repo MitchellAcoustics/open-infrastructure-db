@@ -108,9 +108,7 @@ class ArcgisHubConnector:
 
     def _layers(self, service_url: str) -> list[dict[str, Any]]:
         try:
-            info = http.get_json(
-                self._services, self.portal, f"{service_url}/layers", {"f": "json"}
-            )
+            info = self._service_json(f"{service_url}/layers", {"f": "json"})
         except http.PortalError as exc:
             # A service that is private or gone has no layers to list. Any other failure must
             # fail the listing, or its datasets would be recorded as removed from the portal.
@@ -119,27 +117,39 @@ class ArcgisHubConnector:
             raise
         return list(info.get("layers") or []) + list(info.get("tables") or [])
 
+    def _service_json(self, url: str, params: dict[str, Any]) -> Any:
+        """Read JSON from a feature service, which reports most failures under HTTP 200."""
+        payload = http.get_json(self._services, self.portal, url, params)
+        if isinstance(payload, dict) and "error" in payload:
+            error = payload["error"]
+            code = error.get("code") if isinstance(error, dict) else None
+            raise http.PortalError(
+                f"Portal '{self.portal.name}' could not read {url}: {error}",
+                code if isinstance(code, int) else None,
+            )
+        return payload
+
     def _item(self, item_id: str) -> dict[str, Any]:
         return http.get_json(self._client, self.portal, f"{SEARCH}/{item_id}")["properties"]
 
     def _layer(self, dataset_id: str) -> tuple[str, dict[str, Any]]:
         item_id, _, layer_id = dataset_id.partition("/")
         url = f"{self._item(item_id)['url']}/{layer_id}"
-        return url, http.get_json(self._services, self.portal, url, {"f": "json"})
+        return url, self._service_json(url, {"f": "json"})
 
     def state(self, dataset_id: str) -> DatasetState:
         if "/" not in dataset_id:
             props = self._item(dataset_id)
             return DatasetState(records_count=None, stamp=_stamp(props.get("modified")))
         url, layer = self._layer(dataset_id)
-        count = http.get_json(
-            self._services,
-            self.portal,
-            f"{url}/query",
-            {"where": "1=1", "returnCountOnly": "true", "f": "json"},
+        count = self._service_json(
+            f"{url}/query", {"where": "1=1", "returnCountOnly": "true", "f": "json"}
         )["count"]
         stamp = _stamp((layer.get("editingInfo") or {}).get("dataLastEditDate"))
         return DatasetState(records_count=count, stamp=stamp)
+
+    def needs_key(self, dataset_id: str) -> bool:
+        return False  # feature services and files are read without the hub's key
 
     def fetch_plan(self, dataset_id: str) -> FetchPlan:
         ref = f"{self.portal.name}/{dataset_id}"
@@ -167,9 +177,7 @@ class ArcgisHubConnector:
         offset = 0
         with target.open("w", encoding="utf-8") as out:
             while True:
-                page = http.get_json(
-                    self._services,
-                    self.portal,
+                page = self._service_json(
                     f"{url}/query",
                     {
                         "where": "1=1",
@@ -181,10 +189,6 @@ class ArcgisHubConnector:
                         "resultRecordCount": page_size,
                     },
                 )
-                if "error" in page:
-                    raise http.PortalError(
-                        f"Portal '{self.portal.name}' could not query {dataset_id}: {page['error']}"
-                    )
                 features = page.get("features", [])
                 for feature in features:
                     out.write(json.dumps(feature, ensure_ascii=False, separators=(",", ":")))

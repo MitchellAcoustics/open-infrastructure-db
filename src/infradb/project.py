@@ -95,9 +95,14 @@ def lock_dependencies(root: Path) -> None:
     try:
         result = subprocess.run(["uv", "lock"], cwd=root, capture_output=True, text=True)
     except FileNotFoundError as exc:
-        raise ProjectError("uv is not installed. See https://docs.astral.sh/uv/") from exc
+        raise ProjectError(
+            "uv is not installed. Install it (https://docs.astral.sh/uv/), then run "
+            "infradb init again."
+        ) from exc
     if result.returncode != 0:
-        raise ProjectError(f"uv lock failed:\n{result.stderr.strip()}")
+        raise ProjectError(
+            f"uv lock failed. Fix the cause, then run infradb init again:\n{result.stderr.strip()}"
+        )
 
 
 def init(root: Path, tool_source: str | None = None) -> None:
@@ -129,7 +134,6 @@ def init(root: Path, tool_source: str | None = None) -> None:
             sources=sources,
         ),
         "dvc.yaml": _template("dvc.yaml"),
-        MAP_FILE: "datasets: {}\n",
     }
     for name, text in files.items():
         if not (root / name).exists():
@@ -138,8 +142,11 @@ def init(root: Path, tool_source: str | None = None) -> None:
     existing = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
     if existing and not existing.endswith("\n"):
         existing += "\n"
-    ignore.write_text(existing + _template("gitignore"), encoding="utf-8")
+    if _template("gitignore") not in existing:
+        ignore.write_text(existing + _template("gitignore"), encoding="utf-8")
     lock_dependencies(root)
+    # Written last: it is what marks the directory as a project, so a failed init can be rerun.
+    (root / MAP_FILE).write_text("datasets: {}\n", encoding="utf-8")
 
 
 def check_version(root: Path) -> None:
@@ -315,10 +322,11 @@ class Outcome(BaseModel):
 
 
 def _current_classification(entry: Dataset, meta: dict) -> tuple[str | None, str]:
-    """Licence and access for refreshed data: the catalogue's, unless that would lift a restriction.
+    """Licence and access for a new version: the catalogue's, unless that would lift a restriction.
 
-    A portal can reclassify a dataset after it was added, so the label written when it was
-    first pinned must not be carried forward unchecked.
+    A version keeps the terms it was published under, so a pinned version is never relabelled.
+    A portal can reclassify the dataset afterwards, and that applies to versions fetched from
+    then on.
     """
     licence, access = meta.get("licence"), meta.get("access", settings.NOT_CLASSIFIED)
     try:
