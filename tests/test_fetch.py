@@ -193,13 +193,29 @@ def test_interrupted_download_leaves_the_earlier_pin(fake_ods, make_project, mon
     assert first.raw.read_bytes() == sites(5)
 
 
-def test_same_bytes_under_a_new_classification_update_only_the_label(fake_ods, make_project):
+def test_same_bytes_keep_the_terms_they_were_first_retrieved_under(fake_ods, make_project):
     fake_ods["ukpn"].set_file(DATASET, "parquet", sites(5), 5, "s1")
     root = make_project()
     first = get(root)
     again = fetch.fetch(root, "ukpn", DATASET, **{**DESCRIBE, "access": "Shared"})
     assert not again.changed
-    assert dvc.meta(first.raw) == {**first.meta, "access": "Shared"}
+    assert dvc.meta(first.raw) == first.meta == again.meta
+
+
+def test_data_only_a_key_can_read_is_recorded_as_restricted(fake_ods, make_project):
+    server = fake_ods["ukpn"]
+    server.set_file(DATASET, "parquet", sites(5), 5, "s1")
+    server.keyed[DATASET] = "secret"
+    dvc.set_key(settings.get_portal("ukpn"), "secret")
+    result = get(make_project())
+    assert result.meta["access"] == settings.KEY_REQUIRED
+    assert settings.is_restricted(dvc.meta(result.raw)["access"])
+
+
+def test_open_data_fetched_with_a_key_keeps_its_open_label(fake_ods, make_project):
+    fake_ods["ukpn"].set_file(DATASET, "parquet", sites(5), 5, "s1")
+    dvc.set_key(settings.get_portal("ukpn"), "secret")
+    assert get(make_project()).meta["access"] == DESCRIBE["access"]
 
 
 @pytest.mark.parametrize("body", [b"", b"<html>Sign in</html>", b"a,b\n"])

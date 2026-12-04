@@ -61,6 +61,18 @@ class OpendatasoftConnector:
             records_count=meta.get("records_count"), stamp=meta.get("data_processed")
         )
 
+    def needs_key(self, dataset_id: str) -> bool:
+        if "Authorization" not in self._client.headers:
+            return False  # state() has already shown the data is readable without a key
+        with http.keyless_client() as anonymous:
+            url = f"{self.portal.url}{API}/catalog/datasets/{dataset_id}"
+            try:
+                return http.get_json(anonymous, self.portal, url).get("data_visible") is False
+            except http.PortalError as exc:
+                if exc.status in (401, 403, 404):
+                    return True  # not even listed for an anonymous visitor
+                raise
+
     def fetch_plan(self, dataset_id: str) -> FetchPlan:
         exports = http.get_json(
             self._client, self.portal, f"{API}/catalog/datasets/{dataset_id}/exports"

@@ -80,6 +80,10 @@ class Connector(Protocol):
 
     def download(self, dataset_id: str, plan: FetchPlan, target: Path) -> None: ...
 
+    def needs_key(self, dataset_id: str) -> bool:
+        """Whether the dataset's data is unreadable without an API key."""
+        ...
+
 
 def choose_format(preferred: list[str], offered: list[str], dataset: str) -> str:
     """The first format in the portal's preference order that the dataset offers."""

@@ -317,15 +317,16 @@ class Outcome(BaseModel):
     """What a refresh or a default-set add did for one table or dataset."""
 
     table: str
-    result: str  # such as "unchanged", "reclassified", "same data", "updated", "added" or "failed"
+    result: str  # such as "unchanged", "same data", "updated", "added" or "failed"
     detail: str = ""
 
 
 def _current_classification(entry: Dataset, meta: dict) -> tuple[str | None, str]:
-    """Licence and access for refreshed data: the catalogue's, unless that would lift a restriction.
+    """Licence and access for a new version: the catalogue's, unless that would lift a restriction.
 
-    A portal can reclassify a dataset after it was added, so the label written when it was
-    first pinned must not be carried forward unchecked.
+    A version keeps the terms it was published under, so a pinned version is never relabelled.
+    A portal can reclassify the dataset afterwards, and that applies to versions fetched from
+    then on.
     """
     licence, access = meta.get("licence"), meta.get("access", settings.NOT_CLASSIFIED)
     try:
@@ -346,13 +347,9 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     progress.step(f"Asking the portal whether {entry.ref} changed")
     stamp = connector_for(settings.get_portal(entry.portal)).state(entry.dataset).stamp
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
-    licence, access = _current_classification(entry, meta)
     if stamp is not None and stamp == seen:
-        if (licence, access) == (meta.get("licence"), meta.get("access")):
-            return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
-        # The portal changed the dataset's terms without changing its data.
-        dvc.write_meta(raw, {**meta, "licence": licence, "access": access})
-        return Outcome(table=table, result="reclassified", detail=f"access is now '{access}'")
+        return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
+    licence, access = _current_classification(entry, meta)
     fetched = fetch.fetch(
         root, entry.portal, entry.dataset, company=entry.company, licence=licence, access=access
     )

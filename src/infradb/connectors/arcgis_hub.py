@@ -148,6 +148,9 @@ class ArcgisHubConnector:
         stamp = _stamp((layer.get("editingInfo") or {}).get("dataLastEditDate"))
         return DatasetState(records_count=count, stamp=stamp)
 
+    def needs_key(self, dataset_id: str) -> bool:
+        return False  # feature services and files are read without the hub's key
+
     def fetch_plan(self, dataset_id: str) -> FetchPlan:
         ref = f"{self.portal.name}/{dataset_id}"
         if "/" in dataset_id:

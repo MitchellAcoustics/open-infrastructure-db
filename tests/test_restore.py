@@ -141,18 +141,16 @@ def reclassify(dataset, access):
         )
 
 
-def test_dataset_reclassified_without_new_data_is_no_longer_pushed(root, ukpn, tmp_path):
+def test_version_retrieved_as_open_stays_open_when_the_dataset_is_later_restricted(
+    root, ukpn, tmp_path
+):
     restore.set_remote(root, str(tmp_path / "shared"))
+    raw = root / project.load_map(root)["areas"].raw
+    retrieved_as = dvc.meta(raw)["access"]
     reclassify(A, "Shared")
-    assert restore.push(root).skipped == [f"areas (ukpn/{A}, access 'Shared')"]
-    [outcome] = project.refresh(root, "areas")
-    assert (outcome.result, outcome.detail) == ("reclassified", "access is now 'Shared'")
-    assert dvc.meta(root / project.load_map(root)["areas"].raw)["access"] == "Shared"
-    assert count(root, "areas") == 5
-    # The pin now carries the restriction, whatever the catalogue says later.
-    reclassify(A, "Open")
     assert project.refresh(root, "areas")[0].result == "unchanged"
-    assert restore.push(root).skipped == [f"areas (ukpn/{A}, access 'Shared')"]
+    assert dvc.meta(raw)["access"] == retrieved_as
+    assert restore.push(root).skipped == []
 
 
 def test_clone_restores_from_a_portal_still_serving_the_same_bytes(root, ukpn):
