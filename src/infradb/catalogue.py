@@ -112,18 +112,6 @@ def _version(tag: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", tag))
 
 
-def _storage_version(path: Path) -> str:
-    con = duckdb.connect()
-    try:
-        con.execute(f"ATTACH {readers.literal(str(path))} AS f (READ_ONLY)")
-        [(tag,)] = con.execute(
-            "SELECT tags['storage_version'] FROM duckdb_databases() WHERE database_name = 'f'"
-        ).fetchall()
-        return tag
-    finally:
-        con.close()
-
-
 def _copy_database(con: duckdb.DuckDBPyConnection) -> None:
     con.execute("COPY FROM DATABASE old TO new")
 
@@ -136,12 +124,12 @@ def _table_counts(con: duckdb.DuckDBPyConnection, database: str) -> dict[str, in
             [database],
         ).fetchall()
     ]
-    return {
-        name: con.execute(f"SELECT count(*) FROM {database}.{readers.identifier(name)}").fetchall()[
-            0
-        ][0]
-        for name in names
-    }
+    counts = {}
+    for name in names:
+        [(counts[name],)] = con.execute(
+            f"SELECT count(*) FROM {database}.{readers.identifier(name)}"
+        ).fetchall()
+    return counts
 
 
 def _convert(path: Path) -> None:
@@ -184,28 +172,36 @@ def _convert(path: Path) -> None:
         partial.unlink(missing_ok=True)
 
 
-def _prepare(path: Path) -> None:
-    """Create the file in the pinned format, or convert one written in a newer format."""
+def _connect(path: Path) -> duckdb.DuckDBPyConnection:
+    """Open the catalogue once, creating it in the pinned format or converting a newer one."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        con = duckdb.connect()
-        try:
-            con.execute(
-                f"ATTACH {readers.literal(str(path))} AS catalogue "
-                f"(STORAGE_VERSION {readers.literal(readers.STORAGE_VERSION)})"
-            )
-        finally:
+    pinned = f" (STORAGE_VERSION {readers.literal(readers.STORAGE_VERSION)})"
+    con = duckdb.connect()
+    try:
+        con.execute(
+            f"ATTACH {readers.literal(str(path))} AS catalogue{'' if path.exists() else pinned}"
+        )
+        [(tag,)] = con.execute(
+            "SELECT tags['storage_version'] FROM duckdb_databases() "
+            "WHERE database_name = 'catalogue'"
+        ).fetchall()
+        if _version(tag) > _version(readers.STORAGE_VERSION):
             con.close()
-    elif _version(_storage_version(path)) > _version(readers.STORAGE_VERSION):
-        _convert(path)
+            _convert(path)
+            con = duckdb.connect()
+            con.execute(f"ATTACH {readers.literal(str(path))} AS catalogue")
+        con.execute("USE catalogue")
+        return con
+    except BaseException:
+        con.close()
+        raise
 
 
 @contextmanager
 def _open() -> Generator[duckdb.DuckDBPyConnection]:
     path = settings.catalogue_path()
     try:
-        _prepare(path)
-        con = duckdb.connect(str(path))
+        con = _connect(path)
     except duckdb.Error as exc:
         if in_use_error := in_use(path, exc):
             raise in_use_error from exc

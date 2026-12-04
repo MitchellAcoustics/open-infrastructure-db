@@ -27,7 +27,7 @@ def connect(root: Path | str | None = None) -> duckdb.DuckDBPyConnection:
         con.execute(f"ATTACH {readers.literal(str(path))} AS catalogue (READ_ONLY)")
     except duckdb.Error as exc:
         con.close()
-        if in_use := catalogue.in_use(path, exc):
-            raise in_use from exc
+        if in_use_error := catalogue.in_use(path, exc):
+            raise in_use_error from exc
         raise
     return con
