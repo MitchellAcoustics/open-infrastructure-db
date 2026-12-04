@@ -332,3 +332,53 @@ def test_duckdb_1_5_can_read_the_datasets_view(fake_ods):
     version, count = result.stdout.split()
     assert version.startswith("1.5")
     assert int(count) == 5
+
+
+# infradb catalogue attach: what another DuckDB client needs to open the catalogue.
+
+
+def attach_statement(output):
+    [statement] = [line for line in output.splitlines() if line.startswith("ATTACH ")]
+    return statement
+
+
+def test_attach_prints_the_path_and_a_read_only_attach_statement(fake_ods):
+    run("catalogue", "refresh")
+    result = run("catalogue", "attach")
+    assert result.exit_code == 0, result.output
+    path = str(settings.catalogue_path())
+    statement = attach_statement(result.output)
+    assert path in result.output
+    assert path in statement and "READ_ONLY" in statement
+    assert "DETACH catalogue" in result.output
+    con = duckdb.connect()
+    con.execute(statement)
+    assert con.execute("SELECT count(*) FROM catalogue.datasets").fetchone()[0] == 5
+    con.close()
+
+
+def test_attach_converts_a_catalogue_from_the_previous_version():
+    path = write_old_catalogue()
+    statement = attach_statement(run("catalogue", "attach").output)
+    assert storage_version(path) == "v1.5.0+"
+    con = duckdb.connect()
+    con.execute(statement)
+    assert con.execute("SELECT ref FROM catalogue.datasets").fetchall() == [
+        ("ukpn/old-substations",)
+    ]
+    con.close()
+
+
+def test_attach_quotes_a_path_holding_a_quote(tmp_path, monkeypatch):
+    monkeypatch.setenv("INFRADB_HOME", str(tmp_path / "it's here"))
+    statement = attach_statement(run("catalogue", "attach").output)
+    con = duckdb.connect()
+    con.execute(statement)
+    assert con.execute("SELECT count(*) FROM catalogue.datasets").fetchone()[0] == 0
+    con.close()
+
+
+def test_attach_on_an_empty_catalogue_suggests_a_refresh():
+    result = run("catalogue", "attach")
+    assert result.exit_code == 0
+    assert "infradb catalogue refresh" in result.output

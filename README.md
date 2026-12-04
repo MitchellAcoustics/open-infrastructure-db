@@ -133,6 +133,7 @@ version of your whole dataset collection:** check out any commit, run
 | `infradb restore` | Fetch the exact pinned version of every dataset and rebuild the database. |
 | `infradb push` | Upload the pinned originals to the team's shared location. |
 | `infradb catalogue refresh` | List every dataset on the covered portals into this machine's catalogue. |
+| `infradb catalogue attach` | Print the SQL that opens the catalogue, and its datasets view, in any DuckDB client. |
 | `infradb keys set` | Store an API key for a portal in DVC's user-level config on this machine. |
 | `infradb remote set` | Set where this project's originals are shared, in the committed DVC config. |
 <!-- commands:end -->
