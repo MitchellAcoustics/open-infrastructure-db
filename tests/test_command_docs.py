@@ -1,5 +1,3 @@
-"""The committed command reference matches the CLI's help text."""
-
 import subprocess
 import sys
 from pathlib import Path

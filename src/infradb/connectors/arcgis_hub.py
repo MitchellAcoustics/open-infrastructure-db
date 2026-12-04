@@ -162,7 +162,7 @@ class ArcgisHubConnector:
         return DatasetState(records_count=count, stamp=stamp)
 
     def needs_key(self, dataset_id: str) -> bool:
-        return False  # feature services and files are read without the hub's key
+        return False
 
     def metadata_record(self, dataset_id: str) -> dict[str, Any]:
         item_id, _, layer_id = dataset_id.partition("/")

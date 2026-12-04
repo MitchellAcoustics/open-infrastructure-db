@@ -310,11 +310,15 @@ Linux). Set `INFRADB_HOME` to put them elsewhere, for example on a larger disk.
 
 ```console
 $ uv sync --locked
-$ uv run ruff check && uv run ruff format --check
-$ uv run pyrefly check
+$ uv run prek install        # once per clone: run the checks before every commit
+$ uv run prek run --all-files
 $ uv run pytest              # offline, against local fake portals
 $ uv run pytest -m live      # against the real portals; needs keys stored on this machine
 ```
+
+The checks are set in `prek.toml`: whitespace and file-format checks, `ruff check --fix`,
+`ruff format` and `pyrefly check`. A check that fixes a file stops the commit; stage the fix
+and commit again.
 
 The commands table above and `docs/commands.md` are generated from the help text in
 `src/infradb/cli.py`. After changing a command or its help, run

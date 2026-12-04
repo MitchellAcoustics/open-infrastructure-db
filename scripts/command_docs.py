@@ -30,7 +30,6 @@ NOTE = (
 
 
 def _drop_hidden(command: typer.core.TyperCommand | TyperGroup) -> None:
-    """Hidden commands are internal steps, so they stay out of the published reference."""
     if isinstance(command, TyperGroup):
         for name, sub in list(command.commands.items()):
             if sub.hidden:
@@ -40,7 +39,6 @@ def _drop_hidden(command: typer.core.TyperCommand | TyperGroup) -> None:
 
 
 def _rows(command: TyperGroup, ctx: typer.Context, prefix: str) -> list[tuple[str, str]]:
-    """Every runnable command with the first paragraph of its help, in declaration order."""
     rows: list[tuple[str, str]] = []
     for name in command.list_commands(ctx):
         sub = command.get_command(ctx, name)
@@ -54,7 +52,6 @@ def _rows(command: TyperGroup, ctx: typer.Context, prefix: str) -> list[tuple[st
 
 
 def render() -> tuple[str, str]:
-    """The reference page and the README table."""
     command = get_command(app)
     assert isinstance(command, TyperGroup)
     _drop_hidden(command)

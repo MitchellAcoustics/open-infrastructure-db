@@ -279,7 +279,6 @@ def write_database() -> None:
 
 
 def _report(outcome: project.Outcome) -> None:
-    """Print one dataset's outcome as soon as it is known."""
     detail = f" ({outcome.detail})" if outcome.detail else ""
     typer.echo(f"{outcome.table}: {outcome.result}{detail}")
 
