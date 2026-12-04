@@ -19,16 +19,16 @@ def path(root: Path, portal: str, dataset_id: str) -> Path:
     return root / "data" / "raw" / portal / f"{dataset_id.replace('/', '-')}.metadata.json"
 
 
-def text(file: Path) -> str | None:
+def read_text(file: Path) -> str | None:
     try:
         return file.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
 
 
-def record(file: Path) -> dict[str, Any] | None:
+def load(file: Path) -> dict[str, Any] | None:
     """The saved portal record, or None for a dataset pinned before records were saved."""
-    saved = text(file)
+    saved = read_text(file)
     if saved is None:
         return None
     try:
@@ -47,7 +47,7 @@ def capture(file: Path, connector: Connector, dataset_id: str) -> bool:
         "record": connector.metadata_record(dataset_id),
     }
     rendered = json.dumps(body, indent=2, ensure_ascii=False) + "\n"
-    if rendered == text(file):
+    if rendered == read_text(file):
         return False
     file.parent.mkdir(parents=True, exist_ok=True)
     _write(file, rendered)

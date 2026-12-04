@@ -61,8 +61,8 @@ def fetch(
     pointer = dvc.pointer_path(raw)
     before = pointer.read_text(encoding="utf-8") if pointer.exists() else None
     pinned = dvc.checksum(raw) if before else None
-    record = metadata.path(root, portal_name, dataset_id)
-    record_before = metadata.text(record)
+    record_file = metadata.path(root, portal_name, dataset_id)
+    record_before = metadata.read_text(record_file)
     metadata_changed = False
     started = time.time_ns()
     try:
@@ -76,7 +76,7 @@ def fetch(
         if not expect_checksum:
             # A restore rebuilds what a commit recorded, so it keeps that commit's record.
             progress.step(f"Reading the portal's description of {ref}")
-            metadata_changed = metadata.capture(record, connector, dataset_id)
+            metadata_changed = metadata.capture(record_file, connector, dataset_id)
         retrieved = datetime.now(UTC)
         if before and found == pinned:
             # The same version keeps the terms it was first retrieved under.
@@ -109,7 +109,7 @@ def fetch(
         try:
             _roll_back(root, raw, before, pinned, started)
         finally:
-            metadata.restore(record, record_before)
+            metadata.restore(record_file, record_before)
         raise
     return Fetched(
         raw=raw,

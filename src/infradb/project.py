@@ -244,8 +244,7 @@ def write_database(root: Path) -> None:
             parquet = readers.literal(str(tidy_path(root, table)))
             con.execute(f"CREATE TABLE {name} AS SELECT * FROM read_parquet({parquet})")
             info = _dataset_info(root, entry)
-            pointer = dvc.read_pointer(root / entry.raw)
-            pinned = pointer.get("meta") or {}
+            pinned = dvc.meta(root / entry.raw)
             con.execute(
                 f"INSERT INTO {TABLE_LIST} SELECT ?, ?, ?, ?, ?, ?, count(*), "
                 f"?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM {name}",
@@ -255,7 +254,7 @@ def write_database(root: Path) -> None:
                     entry.portal,
                     entry.dataset,
                     entry.retrieved,
-                    pointer["outs"][0]["md5"],
+                    dvc.checksum(root / entry.raw),
                     info.title,
                     info.description,
                     info.publisher,
@@ -280,7 +279,7 @@ def write_database(root: Path) -> None:
 
 def _dataset_info(root: Path, entry: Dataset) -> DatasetInfo:
     """What the portal says about a dataset. Empty for one pinned before records were saved."""
-    saved = metadata.record(metadata.path(root, entry.portal, entry.dataset))
+    saved = metadata.load(metadata.path(root, entry.portal, entry.dataset))
     if saved is None:
         return DatasetInfo()
     return describe(settings.get_portal(entry.portal), entry.dataset, saved)
@@ -429,15 +428,15 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     pinned_text = pointer.read_text(encoding="utf-8")
     pinned = dvc.checksum(raw)
     meta = dvc.meta(raw)
-    record = metadata.path(root, entry.portal, entry.dataset)
-    record_before = metadata.text(record)
+    record_file = metadata.path(root, entry.portal, entry.dataset)
+    record_before = metadata.read_text(record_file)
     progress.step(f"Asking the portal whether {entry.ref} changed")
     connector = connector_for(settings.get_portal(entry.portal))
     stamp = connector.state(entry.dataset).stamp
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
     if stamp is not None and stamp == seen:
-        if metadata.capture(record, connector, entry.dataset):
-            return _metadata_updated(root, table, record, record_before)
+        if metadata.capture(record_file, connector, entry.dataset):
+            return _metadata_updated(root, table, record_file, record_before)
         return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
     licence, access = _current_classification(entry, meta)
     fetched = fetch.fetch(
@@ -445,7 +444,7 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     )
     if not fetched.changed:
         if fetched.metadata_changed:
-            return _metadata_updated(root, table, record, record_before)
+            return _metadata_updated(root, table, record_file, record_before)
         return Outcome(table=table, result="same data", detail="the portal re-published it")
     datasets = load_map(root)
     save_map(root, {**datasets, table: _entry(root, fetched)})
@@ -459,7 +458,7 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
         else:
             pointer.write_text(pinned_text, encoding="utf-8")
         save_map(root, datasets)
-        metadata.restore(record, record_before)
+        metadata.restore(record_file, record_before)
         build(root)
         raise
     if moved:
@@ -467,12 +466,12 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     return Outcome(table=table, result="updated", detail=f"{fetched.meta['records_count']} records")
 
 
-def _metadata_updated(root: Path, table: str, record: Path, before: str | None) -> Outcome:
+def _metadata_updated(root: Path, table: str, record_file: Path, before: str | None) -> Outcome:
     """Rebuild so the database shows a record that changed while the data did not."""
     try:
         build(root)
     except BaseException:
-        metadata.restore(record, before)
+        metadata.restore(record_file, before)
         build(root)
         raise
     return Outcome(
