@@ -134,7 +134,6 @@ def _download_valid(
                 f"access to this dataset. Set one with: infradb keys set {portal.name}"
             )
         if rows == 0 and state.records_count is None:
-            # No count to compare against, so an empty file is the only sign of a bad download.
             raise FetchError(f"Portal '{portal.name}' returned no rows for '{ref}'.")
         try:
             checks.row_count(ref, rows, state.records_count)

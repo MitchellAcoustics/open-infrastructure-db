@@ -11,8 +11,6 @@ from infradb import __version__, dvc, fetch, progress, project, settings
 from infradb.errors import InfradbError
 from infradb.project import ProjectError
 
-OPEN_ACCESS = settings.OPEN_ACCESS
-is_restricted = settings.is_restricted
 _CREDENTIALS = re.compile(r"://[^/@]*@|[?&](token|key|password|secret|sig|signature)=", re.I)
 
 
@@ -80,7 +78,7 @@ def restore(root: Path) -> Restored:
                 )
             result.from_portal.append(table)
         except InfradbError as exc:
-            if is_restricted(access):
+            if settings.is_restricted(access):
                 failures.append(
                     f"- {entry.ref} (table {table}) is restricted ('{access}') and is not shared "
                     f"by default. It needs your own key with access to it: "
@@ -127,7 +125,7 @@ def push(root: Path, include_restricted: bool = False) -> Pushed:
     for table, entry in datasets.items():
         raw = root / entry.raw
         access = dvc.meta(raw).get("access")
-        if is_restricted(access) and not include_restricted:
+        if settings.is_restricted(access) and not include_restricted:
             skipped.append(f"{table} ({entry.ref}, access '{access}')")
         else:
             uploaded.append(table)

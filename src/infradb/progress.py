@@ -10,7 +10,6 @@ _prefix = ""
 
 
 def step(message: str) -> None:
-    """Say what is happening now."""
     if _reporter:
         _reporter(_prefix + message)
 
