@@ -322,19 +322,16 @@ class Outcome(BaseModel):
 
 
 def _current_classification(entry: Dataset, meta: dict) -> tuple[str | None, str]:
-    """Licence and access for a new version: the catalogue's, unless that would lift a restriction.
+    """Licence and access for a new version: the catalogue's, or the pin's if it is not listed.
 
     A version keeps the terms it was published under, so a pinned version is never relabelled.
-    A portal can reclassify the dataset afterwards, and that applies to versions fetched from
-    then on.
+    A portal can restrict or open the dataset afterwards, and that applies only to versions
+    fetched from then on.
     """
-    licence, access = meta.get("licence"), meta.get("access", settings.NOT_CLASSIFIED)
     try:
         listed = catalogue.get(entry.ref).entry
     except InfradbError:
-        return licence, access
-    if settings.is_restricted(access) and not settings.is_restricted(listed.access):
-        return licence, access
+        return meta.get("licence"), meta.get("access", settings.NOT_CLASSIFIED)
     return listed.licence, listed.access
 
 

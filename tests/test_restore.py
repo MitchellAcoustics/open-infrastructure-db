@@ -153,6 +153,25 @@ def test_version_retrieved_as_open_stays_open_when_the_dataset_is_later_restrict
     assert restore.push(root).skipped == []
 
 
+def test_new_version_of_a_dataset_the_portal_opened_is_open_and_the_old_one_stays_restricted(
+    root, ukpn, tmp_path
+):
+    restore.set_remote(root, str(tmp_path / "shared"))
+    raw = root / project.load_map(root)["areas"].raw
+    reclassify(A, "Shared")
+    ukpn.set_file(A, "parquet", sites(6), 6, "s2")
+    project.refresh(root, "areas")
+    restricted_pin = dvc.pointer_path(raw).read_text()
+    assert dvc.meta(raw)["access"] == "Shared"
+    reclassify(A, "Open")
+    assert project.refresh(root, "areas")[0].result == "unchanged"
+    assert dvc.pointer_path(raw).read_text() == restricted_pin
+    ukpn.set_file(A, "parquet", sites(7), 7, "s3")
+    assert project.refresh(root, "areas")[0].result == "updated"
+    assert dvc.meta(raw)["access"] == "Open"
+    assert restore.push(root).skipped == []
+
+
 def test_clone_restores_from_a_portal_still_serving_the_same_bytes(root, ukpn):
     commit(root)
     copy = clone(root)

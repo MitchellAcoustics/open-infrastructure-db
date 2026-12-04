@@ -188,8 +188,8 @@ config, for example `dvc remote modify --local shared password <password>`.
 `push` uploads openly published originals only. Datasets with access `Shared`, and data
 that only an API key can read (recorded as `key required`), are skipped and named, because
 not everyone who can read the shared location may be entitled to them. A version keeps the
-terms it was retrieved under: if a portal later restricts a dataset, the version already
-pinned stays open and versions fetched from then on are restricted. Use
+terms it was retrieved under: if a portal later restricts or opens a dataset, the version
+already pinned keeps its label and only versions fetched from then on take the new one. Use
 `--include-restricted` only when everyone with read access to that location is covered by
 the sharing agreement. A colleague restoring without the restricted originals is told which
 datasets need their own key.
