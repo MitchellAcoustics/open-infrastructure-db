@@ -134,6 +134,8 @@ class FakeArcgisHub(FakeServer):
         self.max_page = 2000
         self.break_at: int | None = None  # fail feature queries from this offset on
         self.layers_status: int | None = None  # answer every layer listing with this status
+        # Answer layer listings, layer reads and counts with this ArcGIS error under HTTP 200.
+        self.error_code: int | None = None
 
     def add_service(self, item_id: str, title: str, layers: list[dict], **props) -> None:
         name = f"svc{len(self.layers)}"
@@ -199,12 +201,17 @@ class FakeArcgisHub(FakeServer):
             name = parts[0]
             if parts[2:] == ["layers"] and self.layers_status:
                 return self.layers_status, {}, b""
+            failed = {"error": {"code": self.error_code, "message": "Service unavailable"}}
             if parts[2:] == ["layers"]:
+                if self.error_code:
+                    return self.json(failed)
                 return self.json({"layers": self.layers[name], "tables": []})
             index = int(parts[2])
             if len(parts) == 3:
-                return self.json(self.layers[name][index])
+                return self.json(failed if self.error_code else self.layers[name][index])
             features = self.features[(name, index)]
+            if query.get("returnCountOnly") == ["true"] and self.error_code:
+                return self.json(failed)
             if query.get("returnCountOnly") == ["true"]:
                 return self.json({"count": len(features)})
             if query.get("orderByFields") != ["FID"] or query.get("outSR") != ["27700"]:

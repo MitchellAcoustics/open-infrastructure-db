@@ -117,6 +117,28 @@ def test_service_that_is_private_or_gone_lists_no_layers(fake_hub):
     assert [e.dataset_id for e in connector().list_entries()] == ["levels"]
 
 
+def test_service_error_sent_with_status_200_fails_the_listing(fake_hub):
+    fake_hub.add_service("sites", "Sites", [{"features": [point_feature(1)]}])
+    fake_hub.error_code = 503
+    with pytest.raises(http.PortalError, match="503"):
+        connector().list_entries()
+
+
+def test_token_required_error_sent_with_status_200_lists_no_layers(fake_hub):
+    fake_hub.add_service("sites", "Sites", [{"features": [point_feature(1)]}])
+    fake_hub.add_file("levels", "Levels", "CSV")
+    fake_hub.error_code = 499
+    assert [e.dataset_id for e in connector().list_entries()] == ["levels"]
+
+
+def test_service_error_sent_with_status_200_is_a_portal_error_for_one_dataset(fake_hub):
+    fake_hub.add_service("sites", "Sites", [{"features": [point_feature(1)]}])
+    [entry] = connector().list_entries()
+    fake_hub.error_code = 503
+    with pytest.raises(http.PortalError, match="503"):
+        connector().state(entry.dataset_id)
+
+
 def test_file_geodatabase_is_catalogued_but_cannot_be_fetched(fake_hub):
     fake_hub.add_file("gdb", "Supply area", "File Geodatabase")
     [entry] = connector().list_entries()

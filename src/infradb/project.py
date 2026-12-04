@@ -95,9 +95,14 @@ def lock_dependencies(root: Path) -> None:
     try:
         result = subprocess.run(["uv", "lock"], cwd=root, capture_output=True, text=True)
     except FileNotFoundError as exc:
-        raise ProjectError("uv is not installed. See https://docs.astral.sh/uv/") from exc
+        raise ProjectError(
+            "uv is not installed. Install it (https://docs.astral.sh/uv/), then run "
+            "infradb init again."
+        ) from exc
     if result.returncode != 0:
-        raise ProjectError(f"uv lock failed:\n{result.stderr.strip()}")
+        raise ProjectError(
+            f"uv lock failed. Fix the cause, then run infradb init again:\n{result.stderr.strip()}"
+        )
 
 
 def init(root: Path, tool_source: str | None = None) -> None:
@@ -129,7 +134,6 @@ def init(root: Path, tool_source: str | None = None) -> None:
             sources=sources,
         ),
         "dvc.yaml": _template("dvc.yaml"),
-        MAP_FILE: "datasets: {}\n",
     }
     for name, text in files.items():
         if not (root / name).exists():
@@ -138,8 +142,11 @@ def init(root: Path, tool_source: str | None = None) -> None:
     existing = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
     if existing and not existing.endswith("\n"):
         existing += "\n"
-    ignore.write_text(existing + _template("gitignore"), encoding="utf-8")
+    if _template("gitignore") not in existing:
+        ignore.write_text(existing + _template("gitignore"), encoding="utf-8")
     lock_dependencies(root)
+    # Written last: it is what marks the directory as a project, so a failed init can be rerun.
+    (root / MAP_FILE).write_text("datasets: {}\n", encoding="utf-8")
 
 
 def check_version(root: Path) -> None:
@@ -310,7 +317,7 @@ class Outcome(BaseModel):
     """What a refresh or a default-set add did for one table or dataset."""
 
     table: str
-    result: str  # such as "unchanged", "same data", "updated", "added" or "failed"
+    result: str  # such as "unchanged", "reclassified", "same data", "updated", "added" or "failed"
     detail: str = ""
 
 
@@ -339,9 +346,13 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     progress.step(f"Asking the portal whether {entry.ref} changed")
     stamp = connector_for(settings.get_portal(entry.portal)).state(entry.dataset).stamp
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
-    if stamp is not None and stamp == seen:
-        return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
     licence, access = _current_classification(entry, meta)
+    if stamp is not None and stamp == seen:
+        if (licence, access) == (meta.get("licence"), meta.get("access")):
+            return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
+        # The portal changed the dataset's terms without changing its data.
+        dvc.write_meta(raw, {**meta, "licence": licence, "access": access})
+        return Outcome(table=table, result="reclassified", detail=f"access is now '{access}'")
     fetched = fetch.fetch(
         root, entry.portal, entry.dataset, company=entry.company, licence=licence, access=access
     )

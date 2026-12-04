@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from infradb import __version__, dvc, fetch, progress, project, settings
+from infradb import __version__, catalogue, dvc, fetch, progress, project, settings
 from infradb.errors import InfradbError
 from infradb.project import ProjectError
 
@@ -84,7 +84,7 @@ def restore(root: Path) -> Restored:
                 failures.append(
                     f"- {entry.ref} (table {table}) is restricted ('{access}') and is not shared "
                     f"by default. It needs your own key with access to it: "
-                    f"infradb keys set {entry.portal}"
+                    f"infradb keys set {entry.portal}. The download failed with: {exc}"
                 )
             else:
                 failures.append(f"- {entry.ref} (table {table}): {exc}")
@@ -127,6 +127,14 @@ def push(root: Path, include_restricted: bool = False) -> Pushed:
     for table, entry in datasets.items():
         raw = root / entry.raw
         access = dvc.meta(raw).get("access")
+        if not is_restricted(access):
+            # The pin's label dates from the last refresh; the catalogue may know better.
+            try:
+                listed = catalogue.get(entry.ref).entry.access
+            except InfradbError:
+                listed = access
+            if is_restricted(listed):
+                access = listed
         if is_restricted(access) and not include_restricted:
             skipped.append(f"{table} ({entry.ref}, access '{access}')")
         else:

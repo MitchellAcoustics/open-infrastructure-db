@@ -133,6 +133,28 @@ def test_reclassified_dataset_is_no_longer_pushed_after_refresh(root, ukpn, tmp_
     assert result.skipped == [f"areas (ukpn/{A}, access 'Shared')"]
 
 
+def reclassify(dataset, access):
+    with catalogue._open() as con:
+        con.execute(
+            "UPDATE entries SET entry = json_merge_patch(entry, ?) WHERE dataset_id = ?",
+            [f'{{"access": "{access}"}}', dataset],
+        )
+
+
+def test_dataset_reclassified_without_new_data_is_no_longer_pushed(root, ukpn, tmp_path):
+    restore.set_remote(root, str(tmp_path / "shared"))
+    reclassify(A, "Shared")
+    assert restore.push(root).skipped == [f"areas (ukpn/{A}, access 'Shared')"]
+    [outcome] = project.refresh(root, "areas")
+    assert (outcome.result, outcome.detail) == ("reclassified", "access is now 'Shared'")
+    assert dvc.meta(root / project.load_map(root)["areas"].raw)["access"] == "Shared"
+    assert count(root, "areas") == 5
+    # The pin now carries the restriction, whatever the catalogue says later.
+    reclassify(A, "Open")
+    assert project.refresh(root, "areas")[0].result == "unchanged"
+    assert restore.push(root).skipped == [f"areas (ukpn/{A}, access 'Shared')"]
+
+
 def test_clone_restores_from_a_portal_still_serving_the_same_bytes(root, ukpn):
     commit(root)
     copy = clone(root)
@@ -221,6 +243,7 @@ def test_missing_restricted_original_needs_the_analysts_own_access(with_shared, 
     message = str(failure.value)
     assert f"cadent/{SHARED} (table pipes) is restricted ('Shared')" in message
     assert "your own key with access" in message and "infradb keys set cadent" in message
+    assert "The download failed with: " in message and "Request access on the portal" in message
     assert "areas" not in message
 
 
