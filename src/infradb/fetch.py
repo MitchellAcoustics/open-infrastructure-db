@@ -106,8 +106,10 @@ def fetch(
         )
     except BaseException:
         # Includes Ctrl-C: an interrupted download must not leave an unvalidated pin behind.
-        _roll_back(root, raw, before, pinned, started)
-        metadata.restore(record, record_before)
+        try:
+            _roll_back(root, raw, before, pinned, started)
+        finally:
+            metadata.restore(record, record_before)
         raise
     return Fetched(
         raw=raw,

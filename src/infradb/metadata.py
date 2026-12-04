@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from infradb.connectors.base import Connector
+from infradb.errors import InfradbError
 
 
 def path(root: Path, portal: str, dataset_id: str) -> Path:
@@ -28,7 +29,14 @@ def text(file: Path) -> str | None:
 def record(file: Path) -> dict[str, Any] | None:
     """The saved portal record, or None for a dataset pinned before records were saved."""
     saved = text(file)
-    return json.loads(saved)["record"] if saved is not None else None
+    if saved is None:
+        return None
+    try:
+        return json.loads(saved)["record"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise InfradbError(
+            f"{file} cannot be read. Restore it from git, or refresh the dataset to save it again."
+        ) from exc
 
 
 def capture(file: Path, connector: Connector, dataset_id: str) -> bool:
@@ -42,8 +50,18 @@ def capture(file: Path, connector: Connector, dataset_id: str) -> bool:
     if rendered == text(file):
         return False
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(rendered, encoding="utf-8")
+    _write(file, rendered)
     return True
+
+
+def _write(file: Path, rendered: str) -> None:
+    """Replace the file in one step, so an interrupted write never leaves half a record."""
+    partial = file.with_name(file.name + ".partial")
+    try:
+        partial.write_text(rendered, encoding="utf-8")
+        partial.replace(file)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def restore(file: Path, previous: str | None) -> None:

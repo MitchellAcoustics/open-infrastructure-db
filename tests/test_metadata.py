@@ -187,3 +187,42 @@ def test_fetching_an_expected_pin_never_replaces_the_committed_record(root, ukpn
 def test_remove_deletes_the_record(root):
     project.remove(root, "areas")
     assert not saved(root).exists()
+
+
+def fail_after_capture(monkeypatch):
+    """Make a download fail at its last step, after the record was saved."""
+
+    def broken(*args, **kwargs):
+        raise InfradbError("the catalogue could not be written")
+
+    monkeypatch.setattr(catalogue, "record_version", broken)
+
+
+def test_add_that_fails_after_saving_the_record_leaves_no_record(ukpn, make_project, monkeypatch):
+    root = make_project()
+    fail_after_capture(monkeypatch)
+    with pytest.raises(InfradbError, match="catalogue could not be written"):
+        project.add(root, f"ukpn/{A}", "areas")
+    assert not saved(root).exists()
+
+
+def test_refresh_that_fails_after_saving_the_record_keeps_the_earlier_one(root, ukpn, monkeypatch):
+    before = saved(root).read_bytes()
+    ukpn.set_file(A, "parquet", sites(7), 7, "s2")
+    describe(ukpn, "A corrected description")
+    fail_after_capture(monkeypatch)
+    assert refresh(root) == "failed"
+    assert saved(root).read_bytes() == before
+
+
+def test_metadata_only_refresh_reaches_the_database_and_keeps_the_pinned_terms(root, ukpn):
+    licence = dvc.meta(root / "data/raw/ukpn" / f"{A}.parquet")["licence"]
+    describe(ukpn, "A corrected description")
+    ukpn.datasets[A]["metas"]["default"]["license"] = "Some other licence"
+    assert refresh(root) == "metadata updated"
+    con = project.readers.connect(str(root / project.DATABASE))
+    try:
+        row = con.execute("SELECT description, licence FROM _infradb_tables").fetchone()
+    finally:
+        con.close()
+    assert row == ("A corrected description", licence)

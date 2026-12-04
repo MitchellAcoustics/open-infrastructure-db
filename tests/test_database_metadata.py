@@ -3,6 +3,7 @@
 import pytest
 
 from infradb import catalogue, dvc, metadata, project
+from infradb.errors import InfradbError
 from tests.data import sites
 from tests.test_project import query
 
@@ -118,3 +119,12 @@ def test_building_twice_gives_the_same_descriptions_in_the_same_order(root):
     first = described()
     project.build(root)
     assert described() == first
+
+
+def test_record_that_cannot_be_read_fails_the_build_naming_the_file(root):
+    saved = metadata.path(root, "ukpn", A)
+    saved.write_text("<<<<<<< HEAD\n")
+    with pytest.raises(
+        InfradbError, match=r"ukpn-local-authorities\.metadata\.json cannot be read"
+    ):
+        project.build(root)
