@@ -124,7 +124,7 @@ version of your whole dataset collection:** check out any commit, run
 | `infradb search` | Search the catalogue by title, description, keywords and field names. |
 | `infradb show` | Show everything the catalogue holds about one dataset. |
 | `infradb init` | Create a project: a git repository that pins datasets and builds one database. |
-| `infradb build` | Rebuild the project database from the pinned originals! |
+| `infradb build` | Rebuild the project database from the pinned originals. |
 | `infradb tidy` | Tidy one dataset's original into its Parquet file. Run by the pipeline. |
 | `infradb add` | Download a dataset, pin its version and build it into the project database. |
 | `infradb refresh` | Take newer data from the portals, when there is any and it validates. |

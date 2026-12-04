@@ -96,7 +96,7 @@ $ infradb init [OPTIONS] {directory}
 
 ## `infradb build`
 
-Rebuild the project database from the pinned originals!
+Rebuild the project database from the pinned originals.
 
 **Usage**:
 
