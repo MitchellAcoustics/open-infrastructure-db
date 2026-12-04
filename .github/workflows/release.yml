@@ -19,8 +19,7 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME" || {
             echo "Tag $GITHUB_REF_NAME does not match package version $version"; exit 1; }
       - run: uv sync --locked
-      - run: uv run ruff check
-      - run: uv run pyrefly check
+      - run: uv run prek run --all-files --show-diff-on-failure
       - run: uv run pytest
       - run: uv build
       - uses: actions/upload-artifact@v4

@@ -150,7 +150,12 @@ class FakeArcgisHub(FakeServer):
                     "geometryType": layer.get("geometryType", "esriGeometryPoint"),
                     "objectIdField": "FID",
                     "maxRecordCount": self.max_page,
-                    "fields": [{"name": n} for n in layer.get("fields", ["FID", "NAME"])],
+                    # A field is a name, or a full field object with alias and description.
+                    "fields": [
+                        f if isinstance(f, dict) else {"name": f}
+                        for f in layer.get("fields", ["FID", "NAME"])
+                    ],
+                    "drawingInfo": {"renderer": {"type": "simple"}},
                     "editingInfo": {"dataLastEditDate": layer.get("edited", 1736952914011)},
                 }
             )

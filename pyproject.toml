@@ -5,6 +5,17 @@ description = "Dataset manager for open data published by UK infrastructure comp
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
+keywords = ["open data", "infrastructure", "energy", "water", "duckdb", "dvc"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Topic :: Database",
+]
 dependencies = [
     "duckdb>=2.0,<2.1",
     "dvc>=3.60,<4",
@@ -16,6 +27,11 @@ dependencies = [
     "tenacity>=8",
     "typer>=0.12",
 ]
+
+[project.urls]
+Repository = "https://github.com/MitchellAcoustics/open-infrastructure-db"
+Issues = "https://github.com/MitchellAcoustics/open-infrastructure-db/issues"
+Documentation = "https://github.com/MitchellAcoustics/open-infrastructure-db/blob/main/docs/commands.md"
 
 [project.scripts]
 infradb = "infradb.cli:app"
@@ -29,6 +45,7 @@ packages = ["src/infradb"]
 
 [dependency-groups]
 dev = [
+    "prek>=0.6.0",
     "pyrefly>=1.5",
     "pytest>=8",
     "pytest-xdist>=3.8.0",

@@ -11,15 +11,22 @@ from infradb import http
 from infradb.connectors.base import (
     WGS84,
     CatalogueEntry,
+    ColumnInfo,
+    DatasetInfo,
     DatasetState,
     FetchPlan,
     choose_format,
+    text,
+    unique_text,
 )
 from infradb.settings import NOT_CLASSIFIED, UNKNOWN_COMPANY, Portal
 
 API = "/api/explore/v2.1"
 PAGE = 100
 GEO_FORMATS = {"shp", "geojson"}
+# Fields of the default metadata block that change when the data is reprocessed, not when
+# someone edits the metadata. The pointer file already records the data's count and stamp.
+VOLATILE_METAS = ("records_count", "data_processed", "metadata_processed", "modified")
 
 
 def _plain(text: str | None) -> str:
@@ -91,6 +98,14 @@ class OpendatasoftConnector:
     def download(self, dataset_id: str, plan: FetchPlan, target: Path) -> None:
         raise NotImplementedError("Opendatasoft exports are imported by DVC")
 
+    def metadata_record(self, dataset_id: str) -> dict[str, Any]:
+        record = http.get_json(self._client, self.portal, f"{API}/catalog/datasets/{dataset_id}")
+        record.pop("data_visible", None)  # describes the key that asked, not the dataset
+        default = (record.get("metas") or {}).get("default") or {}
+        for name in VOLATILE_METAS:
+            default.pop(name, None)
+        return record
+
     def _entry(self, record: dict[str, Any]) -> CatalogueEntry:
         meta = record["metas"]["default"]
         has_geometry = "geo" in (record.get("features") or [])
@@ -126,3 +141,42 @@ class OpendatasoftConnector:
                 continue
             return rule.value
         return NOT_CLASSIFIED
+
+
+def describe(portal: Portal, dataset_id: str, record: dict[str, Any]) -> DatasetInfo:
+    """Map a saved Opendatasoft record to the common metadata fields."""
+    metas = record.get("metas") or {}
+    default = metas.get("default") or {}
+    dublin = metas.get("dublin-core") or {}
+    custom = metas.get("custom") or {}
+    subject = unique_text(
+        value
+        for source in (default.get("keyword"), default.get("theme"), dublin.get("subject"))
+        for value in (source if isinstance(source, list) else [source])
+    )
+    coverage = (
+        text(dublin.get("spatial"))
+        or text(dublin.get("coverage"))
+        or text(custom.get("geographic-coverage"))
+        or text(default.get("territory"))
+    )
+    return DatasetInfo(
+        title=text(default.get("title")),
+        description=text(default.get("description")),
+        publisher=text(default.get("publisher")),
+        subject=subject,
+        coverage=coverage,
+        update_frequency=text(default.get("update_frequency"))
+        or text(dublin.get("accrualPeriodicity")),
+        issued=text(dublin.get("issued")),
+        source_url=f"{portal.url}/explore/dataset/{dataset_id}/",
+        columns=[
+            ColumnInfo(
+                published=field["name"],
+                label=text(field.get("label")),
+                description=text(field.get("description")),
+                type=text(field.get("type")),
+            )
+            for field in record.get("fields") or []
+        ],
+    )

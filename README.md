@@ -102,6 +102,7 @@ read them. Request access on the portal first.
 |---|---|---|
 | `infradb.yaml` | Which dataset each table is built from | yes |
 | `data/raw/<portal>/<dataset>.<ext>.dvc` | Pointer file: checksum and provenance of one original | yes |
+| `data/raw/<portal>/<dataset>.metadata.json` | What the portal says about the dataset and its columns, as published | yes |
 | `data/tidy/<table>.schema.json` | Published and stored name and type of every column | yes |
 | `dvc.yaml`, `dvc.lock` | The tidy and build pipeline, and what it last produced | yes |
 | `pyproject.toml`, `uv.lock` | The exact `infradb` release the project uses | yes |
@@ -154,6 +155,44 @@ result is printed as soon as it is known.
   pointer file, original and table stay in place.
 - `refresh` asks the portal whether the dataset changed before downloading. If the portal
   re-published identical data, the pointer file is left untouched.
+- The portal's description of the dataset is saved with every download. If it cannot be
+  read, the `add` or `refresh` fails and nothing is changed.
+
+### What the database says about the data
+
+Each `add` and `refresh` saves the portal's own record of the dataset (its title,
+description, keywords and what it says about each column) in
+`data/raw/<portal>/<dataset>.metadata.json`. The build puts it in the database in three
+places:
+
+- **Comments.** Each table's comment is its dataset title. Each column's comment is the
+  portal's description of it, or its label when the portal gives no description and the
+  label differs from the published name. `DESCRIBE` and most database clients show them.
+- **`_infradb_columns`** has one row per column of every table: `table_name`,
+  `column_name`, `position`, `published_name`, `label`, `description`, `portal_type` and
+  `stored_type`.
+- **`_infradb_tables`** has one row per table. Beside the checksum and row count it holds
+  `title`, `description`, `publisher`, `licence`, `access`, `subject` (a list),
+  `coverage`, `update_frequency`, `issued` and `source_url`.
+
+To find every column about voltage, in any table:
+
+```sql
+SELECT t.title, c.table_name, c.column_name, c.description
+FROM _infradb_columns c JOIN _infradb_tables t USING (table_name)
+WHERE c.description ILIKE '%voltage%' OR c.label ILIKE '%voltage%';
+```
+
+- Text is kept as the portal published it, including any HTML markup. A value the portal
+  does not publish is null. Fields that only one portal has are not in the tables; read
+  them from the saved file.
+- When `refresh` finds the data unchanged but its description edited, it saves the new
+  description, rebuilds and reports `metadata updated`. `licence` and `access` do not
+  change: they stay as they were when the pinned data was retrieved.
+- Stream publishes no column descriptions, so Stream tables have a title, description and
+  tags, and column labels where they differ from the names.
+- A dataset added with an earlier release has no saved description until its next
+  `refresh`. Until then its table has comments on the four added columns only.
 
 ### What tidying changes
 
@@ -199,6 +238,11 @@ already pinned keeps its label and only versions fetched from then on take the n
 `--include-restricted` only when everyone with read access to that location is covered by
 the sharing agreement. A colleague restoring without the restricted originals is told which
 datasets need their own key.
+
+The data of a restricted dataset is never committed, but its description is: the
+`.metadata.json` file of every dataset, restricted ones included, is in git, with the
+dataset's title, description and column names and descriptions. Share the repository
+itself only with people entitled to see that those datasets exist and what they contain.
 
 ## Default datasets
 
@@ -266,11 +310,15 @@ Linux). Set `INFRADB_HOME` to put them elsewhere, for example on a larger disk.
 
 ```console
 $ uv sync --locked
-$ uv run ruff check && uv run ruff format --check
-$ uv run pyrefly check
+$ uv run prek install        # once per clone: run the checks before every commit
+$ uv run prek run --all-files
 $ uv run pytest              # offline, against local fake portals
 $ uv run pytest -m live      # against the real portals; needs keys stored on this machine
 ```
+
+The checks are set in `prek.toml`: whitespace and file-format checks, `ruff check --fix`,
+`ruff format` and `pyrefly check`. A check that fixes a file stops the commit; stage the fix
+and commit again.
 
 The commands table above and `docs/commands.md` are generated from the help text in
 `src/infradb/cli.py`. After changing a command or its help, run

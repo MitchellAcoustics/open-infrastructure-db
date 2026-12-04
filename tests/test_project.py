@@ -47,7 +47,7 @@ def test_init_in_empty_directory_gives_a_buildable_project(make_project):
     assert f'"infradb=={__version__}"' in (root / "pyproject.toml").read_text()
     assert "/infrastructure.duckdb" in (root / ".gitignore").read_text()
     project.build(root)
-    assert tables(root) == ["_infradb_tables"]
+    assert tables(root) == ["_infradb_columns", "_infradb_tables"]
     assert git(root, "check-ignore", "infrastructure.duckdb").strip() == "infrastructure.duckdb"
 
 
@@ -103,7 +103,7 @@ def test_init_can_be_run_again_after_locking_dependencies_failed(
     project.init(root)
     assert (root / ".gitignore").read_text().count("/infrastructure.duckdb\n") == 1
     project.build(root)
-    assert tables(root) == ["_infradb_tables"]
+    assert tables(root) == ["_infradb_columns", "_infradb_tables"]
 
 
 def test_database_is_written_in_a_format_duckdb_1_5_tools_can_open(ukpn, make_project):
@@ -118,7 +118,12 @@ def test_two_datasets_build_into_two_joinable_tables(ukpn, make_project):
     root = make_project()
     assert project.add(root, f"ukpn/{A}") == "ukpn__local_authorities"
     project.add(root, f"ukpn/{B}", "meters")
-    assert tables(root) == ["_infradb_tables", "meters", "ukpn__local_authorities"]
+    assert tables(root) == [
+        "_infradb_columns",
+        "_infradb_tables",
+        "meters",
+        "ukpn__local_authorities",
+    ]
     joined = query(
         root,
         "SELECT a.site_id, a._dataset, m._dataset FROM ukpn__local_authorities a "
@@ -127,7 +132,7 @@ def test_two_datasets_build_into_two_joinable_tables(ukpn, make_project):
     assert joined == [(4, A, B), (5, A, B)]
     listed = query(root, f"SELECT * EXCLUDE (retrieved) FROM {project.TABLE_LIST} ORDER BY 1")
     checksum = dvc.checksum(root / "data/raw/ukpn" / f"{B}.parquet")
-    assert listed[0] == ("meters", "UK Power Networks", "ukpn", B, checksum, 3)
+    assert listed[0][:6] == ("meters", "UK Power Networks", "ukpn", B, checksum, 3)
     schema = json.loads((root / "data/tidy/meters.schema.json").read_text())
     assert schema["columns"][1]["published"] == "Site Name"
     ignored = git(root, "status", "--porcelain", "--ignored", "-uall", "data/tidy")
@@ -154,7 +159,7 @@ def test_removing_a_dataset_from_the_map_rebuilds_without_its_table(ukpn, make_p
     del datasets["b"]
     project.save_map(root, datasets)
     project.build(root)
-    assert tables(root) == ["_infradb_tables", "a"]
+    assert tables(root) == ["_infradb_columns", "_infradb_tables", "a"]
 
 
 def test_missing_database_is_recreated_when_nothing_changed(ukpn, make_project):
