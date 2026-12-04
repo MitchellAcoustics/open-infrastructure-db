@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import typer
+from rich.console import Console
+from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from typer.core import TyperGroup
 
-from infradb import __version__, catalogue, dvc, project, settings
+from infradb import __version__, catalogue, dvc, progress, project, settings
 from infradb import restore as restoring
 from infradb.errors import InfradbError
 
@@ -38,6 +42,38 @@ remote_app = typer.Typer(help="Configure the team's shared location for original
 app.add_typer(catalogue_app, name="catalogue")
 app.add_typer(keys_app, name="keys")
 app.add_typer(remote_app, name="remote")
+
+
+@contextmanager
+def _progress() -> Generator[None]:
+    """Show what a long command is doing, on stderr so that stdout stays its result.
+
+    A terminal gets one line that is rewritten in place, with a spinner and the time since
+    the command started. Anything else, such as a log file, gets one line per step.
+    """
+    console = Console(stderr=True)
+    if not console.is_terminal:
+        latest = ""
+
+        def log(message: str) -> None:
+            nonlocal latest
+            if message != latest:
+                latest = message
+                typer.echo(message, err=True)
+
+        with progress.reporting(log):
+            yield
+        return
+    display = Progress(
+        SpinnerColumn(),
+        TextColumn("{task.description}"),
+        TimeElapsedColumn(),
+        console=console,
+        transient=True,
+    )
+    task = display.add_task("Starting")
+    with display, progress.reporting(lambda message: display.update(task, description=message)):
+        yield
 
 
 def _version(value: bool) -> None:
@@ -96,7 +132,8 @@ def catalogue_refresh(
     portal: list[str] = typer.Option(None, "--portal", help="Only this portal. Repeatable."),
 ) -> None:
     """List every dataset on the covered portals into this machine's catalogue."""
-    outcomes = catalogue.refresh(portal or None)
+    with _progress():
+        outcomes = catalogue.refresh(portal or None)
     for outcome in outcomes:
         typer.echo(_listing_line(outcome))
     if any(outcome.error for outcome in outcomes):
@@ -223,7 +260,8 @@ def _to_commit(root: Path) -> None:
 def build() -> None:
     """Rebuild the project database from the pinned originals."""
     root = project.find_root()
-    project.build(root)
+    with _progress():
+        project.build(root)
     typer.echo(f"Built {root / project.DATABASE}")
     _to_commit(root)
 
@@ -240,6 +278,12 @@ def write_database() -> None:
     project.write_database(project.find_root())
 
 
+def _report(outcome: project.Outcome) -> None:
+    """Print one dataset's outcome as soon as it is known."""
+    detail = f" ({outcome.detail})" if outcome.detail else ""
+    typer.echo(f"{outcome.table}: {outcome.result}{detail}")
+
+
 @app.command()
 def add(
     ref: str = typer.Argument(None, help="<portal>/<dataset>, as shown by search."),
@@ -253,15 +297,14 @@ def add(
     if (ref is None) == (defaults is None):
         raise InfradbError("Give either a dataset as <portal>/<dataset> or --defaults <company>.")
     if defaults is not None:
-        outcomes = project.add_defaults(root, defaults)
-        for outcome in outcomes:
-            detail = f" ({outcome.detail})" if outcome.detail else ""
-            typer.echo(f"{outcome.table}: {outcome.result}{detail}")
+        with _progress():
+            outcomes = project.add_defaults(root, defaults, _report)
         _to_commit(root)
         if any(outcome.result == "failed" for outcome in outcomes):
             raise typer.Exit(1)
         return
-    name = project.add(root, ref, table)
+    with _progress():
+        name = project.add(root, ref, table)
     typer.echo(f"Added {ref} as table {name}")
     _to_commit(root)
 
@@ -272,9 +315,8 @@ def refresh(
 ) -> None:
     """Take newer data from the portals, when there is any and it validates."""
     root = project.find_root()
-    outcomes = project.refresh(root, table)
-    for outcome in outcomes:
-        typer.echo(f"{outcome.table}: {outcome.result} ({outcome.detail})")
+    with _progress():
+        outcomes = project.refresh(root, table, _report)
     _to_commit(root)
     if any(outcome.result == "failed" for outcome in outcomes):
         raise typer.Exit(1)
@@ -284,7 +326,8 @@ def refresh(
 def remove(table: str = typer.Argument(..., help="Table to remove from the project.")) -> None:
     """Remove a dataset from the project and rebuild the database without it."""
     root = project.find_root()
-    project.remove(root, table)
+    with _progress():
+        project.remove(root, table)
     typer.echo(f"Removed table {table}")
     _to_commit(root)
 
@@ -314,7 +357,8 @@ def status() -> None:
 def restore() -> None:
     """Fetch the exact pinned version of every dataset and rebuild the database."""
     root = project.find_root()
-    result = restoring.restore(root)
+    with _progress():
+        result = restoring.restore(root)
     for warning in result.warnings:
         typer.echo(f"Warning: {warning}", err=True)
     for label, names in (
@@ -348,7 +392,8 @@ def push(
     ),
 ) -> None:
     """Upload the pinned originals to the team's shared location."""
-    result = restoring.push(project.find_root(), include_restricted)
+    with _progress():
+        result = restoring.push(project.find_root(), include_restricted)
     typer.echo(f"Uploaded: {', '.join(result.uploaded) or 'nothing'}")
     for item in result.skipped:
         typer.echo(f"Skipped restricted dataset {item}. Upload it with --include-restricted.")

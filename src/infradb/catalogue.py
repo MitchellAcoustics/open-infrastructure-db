@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import duckdb
 from pydantic import BaseModel
 
-from infradb import settings
+from infradb import progress, settings
 from infradb.connectors import connector_for
 from infradb.connectors.base import CatalogueEntry
 from infradb.errors import InfradbError
@@ -81,6 +81,7 @@ def refresh(portal_names: list[str] | None = None) -> list[Listing]:
     for name in names:
         portal = settings.get_portal(name)
         now = datetime.now(UTC)
+        progress.step(f"Listing {name}")
         try:
             entries = connector_for(portal).list_entries()
         except InfradbError as exc:

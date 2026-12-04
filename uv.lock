@@ -1126,6 +1126,7 @@ dependencies = [
     { name = "platformdirs" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "rich" },
     { name = "tenacity" },
     { name = "typer" },
 ]
@@ -1147,6 +1148,7 @@ requires-dist = [
     { name = "platformdirs", specifier = ">=4" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6" },
+    { name = "rich", specifier = ">=13" },
     { name = "tenacity", specifier = ">=8" },
     { name = "typer", specifier = ">=0.12" },
 ]

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
@@ -25,15 +27,30 @@ class DvcError(InfradbError):
 
 
 def run(
-    *args: str, cwd: Path | None = None, check: bool = True, secret: str | None = None
+    *args: str,
+    cwd: Path | None = None,
+    check: bool = True,
+    secret: str | None = None,
+    on_line: Callable[[str], None] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    """Run a DVC command. With `on_line`, each line of its output is passed on as it appears."""
     env = dict(os.environ)
     env["DVC_NO_ANALYTICS"] = "true"
     # Pipeline stages call `infradb`, so the running interpreter's scripts must be found.
     env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
-    result = subprocess.run(
-        [sys.executable, "-m", "dvc", *args], cwd=cwd, env=env, capture_output=True, text=True
-    )
+    command = [sys.executable, "-m", "dvc", *args]
+    if on_line is None:
+        result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
+    else:
+        lines = []
+        with subprocess.Popen(
+            command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        ) as process:
+            assert process.stdout is not None
+            for line in process.stdout:
+                lines.append(line)
+                on_line(line.rstrip())
+        result = subprocess.CompletedProcess(command, process.returncode, "".join(lines), "")
     if check and result.returncode != 0:
         shown = " ".join(args)
         output = (result.stdout + result.stderr).strip()
@@ -153,10 +170,28 @@ def remove(root: Path, raw: Path) -> None:
     run("remove", "--outs", str(pointer_path(raw).relative_to(root)), cwd=root)
 
 
-def repro(root: Path, *stages: str, force: bool = False, single: bool = False) -> None:
-    """Run pipeline stages whose inputs changed, or regardless when forced."""
+_RUNNING_STAGE = re.compile(r"Running stage '([^']+)'")
+
+
+def repro(
+    root: Path,
+    *stages: str,
+    force: bool = False,
+    single: bool = False,
+    on_stage: Callable[[str], None] | None = None,
+) -> None:
+    """Run pipeline stages whose inputs changed, or regardless when forced.
+
+    `on_stage` is told the name of each stage as it starts.
+    """
     flags = (["--force"] if force else []) + (["--single-item"] if single else [])
-    run("repro", *flags, *stages, cwd=root)
+
+    def watch(line: str) -> None:
+        started = _RUNNING_STAGE.search(line)
+        if started and on_stage:
+            on_stage(started.group(1))
+
+    run("repro", *flags, *stages, cwd=root, on_line=watch if on_stage else None)
 
 
 def _pointers(root: Path, raws: tuple[Path, ...]) -> list[str]:

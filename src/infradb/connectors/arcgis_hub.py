@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from infradb import http
+from infradb import http, progress
 from infradb.connectors.base import (
     BNG,
     CatalogueEntry,
@@ -56,6 +56,7 @@ class ArcgisHubConnector:
             start += len(features)
             if not features or start > page.get("numberMatched", 0):
                 break
+        progress.step(f"Listing {self.portal.name}: reading the layers of {len(items)} items")
         with ThreadPoolExecutor(LISTING_WORKERS) as pool:
             return [entry for group in pool.map(self._entries_for, items) for entry in group]
 
@@ -189,6 +190,7 @@ class ArcgisHubConnector:
                     out.write(json.dumps(feature, ensure_ascii=False, separators=(",", ":")))
                     out.write("\n")
                 offset += len(features)
+                progress.step(f"Downloaded {offset:,} features of {self.portal.name}/{dataset_id}")
                 more = (page.get("properties") or {}).get("exceededTransferLimit")
                 if not features or not more:
                     return

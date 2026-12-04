@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import tomllib
+from collections.abc import Callable
 from datetime import datetime
 from importlib import resources
 from pathlib import Path
@@ -13,7 +14,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from infradb import __version__, catalogue, dvc, fetch, readers, settings, tidy
+from infradb import __version__, catalogue, dvc, fetch, progress, readers, settings, tidy
 from infradb.connectors import connector_for
 from infradb.errors import InfradbError
 
@@ -257,8 +258,13 @@ def build(root: Path) -> None:
         )
     dvc.checkout(root, *raws)
     if datasets:
-        dvc.repro(root, *[f"tidy@{table}" for table in datasets])
+        dvc.repro(
+            root,
+            *[f"tidy@{table}" for table in datasets],
+            on_stage=lambda stage: progress.step(f"Tidying table {stage.partition('@')[2]}"),
+        )
     # The database is not a tracked output, so DVC cannot tell when it is stale: always run.
+    progress.step(f"Writing {DATABASE} ({len(datasets)} tables)")
     dvc.repro(root, "build", force=True, single=True)
 
 
@@ -330,6 +336,7 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     pinned_text = pointer.read_text(encoding="utf-8")
     pinned = dvc.checksum(raw)
     meta = dvc.meta(raw)
+    progress.step(f"Asking the portal whether {entry.ref} changed")
     stamp = connector_for(settings.get_portal(entry.portal)).state(entry.dataset).stamp
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
     if stamp is not None and stamp == seen:
@@ -359,18 +366,28 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     return Outcome(table=table, result="updated", detail=f"{fetched.meta['records_count']} records")
 
 
-def refresh(root: Path, table: str | None = None) -> list[Outcome]:
-    """Check one table, or all, for newer data on its portal and take it when it validates."""
+def refresh(
+    root: Path, table: str | None = None, report: Callable[[Outcome], None] | None = None
+) -> list[Outcome]:
+    """Check one table, or all, for newer data on its portal and take it when it validates.
+
+    `report` is given each table's outcome as soon as it is known.
+    """
     check_version(root)
     datasets = load_map(root)
     if table is not None and table not in datasets:
         raise ProjectError(f"No table '{table}' in this project.")
+    names = [table] if table else list(datasets)
     outcomes = []
-    for name in [table] if table else list(datasets):
-        try:
-            outcomes.append(_refresh_one(root, name, datasets[name]))
-        except InfradbError as exc:
-            outcomes.append(Outcome(table=name, result="failed", detail=str(exc)))
+    for index, name in enumerate(names, start=1):
+        with progress.item(index, len(names)):
+            try:
+                outcome = _refresh_one(root, name, datasets[name])
+            except InfradbError as exc:
+                outcome = Outcome(table=name, result="failed", detail=str(exc))
+        outcomes.append(outcome)
+        if report:
+            report(outcome)
     return outcomes
 
 
@@ -458,8 +475,13 @@ def tidied_columns(portal: str, dataset: str) -> list[tuple[str, list[dict]]]:
     return found
 
 
-def add_defaults(root: Path, company: str) -> list[Outcome]:
-    """Add every default dataset of a company. One failure does not stop the rest."""
+def add_defaults(
+    root: Path, company: str, report: Callable[[Outcome], None] | None = None
+) -> list[Outcome]:
+    """Add every default dataset of a company. One failure does not stop the rest.
+
+    `report` is given each dataset's outcome as soon as it is known.
+    """
     defaults = {name.lower(): refs for name, refs in settings.load_defaults().items()}
     if company.lower() not in defaults:
         known = ", ".join(sorted(settings.load_defaults()))
@@ -467,13 +489,18 @@ def add_defaults(root: Path, company: str) -> list[Outcome]:
             f"No default datasets for '{company}'. Companies with defaults: {known}."
         )
     present = {entry.ref for entry in load_map(root).values()}
+    refs = defaults[company.lower()]
     outcomes = []
-    for ref in defaults[company.lower()]:
+    for index, ref in enumerate(refs, start=1):
         if ref in present:
-            outcomes.append(Outcome(table=ref, result="already added"))
-            continue
-        try:
-            outcomes.append(Outcome(table=ref, result="added", detail=f"table {add(root, ref)}"))
-        except InfradbError as exc:
-            outcomes.append(Outcome(table=ref, result="failed", detail=str(exc)))
+            outcome = Outcome(table=ref, result="already added")
+        else:
+            with progress.item(index, len(refs)):
+                try:
+                    outcome = Outcome(table=ref, result="added", detail=f"table {add(root, ref)}")
+                except InfradbError as exc:
+                    outcome = Outcome(table=ref, result="failed", detail=str(exc))
+        outcomes.append(outcome)
+        if report:
+            report(outcome)
     return outcomes

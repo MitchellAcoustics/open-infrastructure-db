@@ -135,6 +135,11 @@ version of your whole dataset collection:** check out any commit, run
 | `infradb push [--include-restricted]` | Upload pinned originals to the shared location |
 | `infradb keys set <portal>` | Store a portal API key on this machine |
 
+Commands that take a while (`catalogue refresh`, `add`, `refresh`, `build`, `restore`,
+`push`) show what they are doing: in a terminal, one line that updates in place with the
+time elapsed; in a log or pipe, one line per step on stderr. With several datasets each
+result is printed as soon as it is known.
+
 ### What a download guarantees
 
 - The row count of the downloaded file equals the count the portal reported just before the

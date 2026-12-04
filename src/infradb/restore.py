@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from infradb import __version__, dvc, fetch, project, settings
+from infradb import __version__, dvc, fetch, progress, project, settings
 from infradb.errors import InfradbError
 from infradb.project import ProjectError
 
@@ -54,6 +54,7 @@ def restore(root: Path) -> Restored:
             wanted[table] = entry
 
     if wanted and dvc.default_remote(root):
+        progress.step(f"Looking in the shared location for {len(wanted)} originals")
         problem = dvc.fetch(root, *[root / entry.raw for entry in wanted.values()])
         for table in [name for name, entry in wanted.items() if _archived(root, entry)]:
             result.from_remote.append(table)
@@ -62,20 +63,21 @@ def restore(root: Path) -> Restored:
             result.warnings.append(f"The shared location did not provide everything:\n{problem}")
 
     failures = []
-    for table, entry in wanted.items():
+    for index, (table, entry) in enumerate(wanted.items(), start=1):
         meta = dvc.meta(root / entry.raw)
         access = meta.get("access")
         try:
-            fetch.fetch(
-                root,
-                entry.portal,
-                entry.dataset,
-                company=entry.company,
-                licence=meta.get("licence"),
-                access=access or settings.NOT_CLASSIFIED,
-                expect_checksum=dvc.checksum(root / entry.raw),
-                expect_format=entry.format,
-            )
+            with progress.item(index, len(wanted)):
+                fetch.fetch(
+                    root,
+                    entry.portal,
+                    entry.dataset,
+                    company=entry.company,
+                    licence=meta.get("licence"),
+                    access=access or settings.NOT_CLASSIFIED,
+                    expect_checksum=dvc.checksum(root / entry.raw),
+                    expect_format=entry.format,
+                )
             result.from_portal.append(table)
         except InfradbError as exc:
             if is_restricted(access):
@@ -130,5 +132,6 @@ def push(root: Path, include_restricted: bool = False) -> Pushed:
         else:
             uploaded.append(table)
             raws.append(raw)
+    progress.step(f"Uploading {len(raws)} originals to the shared location")
     dvc.push(root, *raws)
     return Pushed(uploaded=uploaded, skipped=skipped)

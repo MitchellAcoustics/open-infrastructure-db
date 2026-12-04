@@ -132,6 +132,24 @@ def test_refresh_after_a_format_change_replaces_the_old_original(root, fake_ods)
     ]
 
 
+def test_long_commands_say_what_they_are_doing(root, fake_ods):
+    output = ok("add", f"ukpn/{A}", "--as", "areas")
+    steps = [
+        f"Downloading (5 records) ukpn/{A}",
+        f"Checking every record arrived for ukpn/{A}",
+        "Tidying table areas",
+        "Writing infrastructure.duckdb (1 tables)",
+        f"Added ukpn/{A} as table areas",
+    ]
+    assert [line for line in output.splitlines() if line in steps] == steps
+    fake_ods["ukpn"].set_file(A, "parquet", sites(8), 8, "s2")
+    ok("add", f"ukpn/{B}", "--as", "meters")
+    output = ok("refresh")
+    assert f"[1/2] Asking the portal whether ukpn/{A} changed" in output
+    assert f"[2/2] Asking the portal whether ukpn/{B} changed" in output
+    assert output.index("areas: updated") < output.index("[2/2]")
+
+
 def test_refresh_of_every_table_reports_each_outcome(root, fake_ods):
     ok("add", f"ukpn/{A}", "--as", "areas")
     ok("add", f"ukpn/{B}", "--as", "meters")

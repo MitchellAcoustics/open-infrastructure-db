@@ -9,7 +9,7 @@ from pathlib import Path
 import duckdb
 from pydantic import BaseModel
 
-from infradb import __version__, catalogue, checks, dvc, readers, settings
+from infradb import __version__, catalogue, checks, dvc, progress, readers, settings
 from infradb.connectors import connector_for
 from infradb.connectors.base import Connector, DatasetState, FetchPlan
 from infradb.errors import InfradbError
@@ -111,10 +111,14 @@ def _download_valid(
     ref = f"{portal.name}/{dataset_id}"
     for attempt in (1, 2):
         state = connector.state(dataset_id)
+        size = f" ({state.records_count:,} records)" if state.records_count is not None else ""
+        again = " again" if attempt == 2 else ""
+        progress.step(f"Downloading{again}{size} {ref}")
         if plan.method == "import":
             dvc.import_url(root, portal, plan.source, raw)
         else:
             _download_and_add(root, connector, dataset_id, plan, raw)
+        progress.step(f"Checking every record arrived for {ref}")
         try:
             rows = readers.count_rows(raw, plan.format)
         except duckdb.Error as exc:
