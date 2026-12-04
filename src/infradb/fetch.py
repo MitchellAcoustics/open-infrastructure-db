@@ -9,7 +9,7 @@ from pathlib import Path
 import duckdb
 from pydantic import BaseModel
 
-from infradb import __version__, catalogue, checks, dvc, progress, readers, settings
+from infradb import __version__, catalogue, checks, dvc, metadata, progress, readers, settings
 from infradb.connectors import connector_for
 from infradb.connectors.base import Connector, DatasetState, FetchPlan
 from infradb.errors import InfradbError
@@ -25,6 +25,8 @@ class Fetched(BaseModel):
     meta: dict
     # False when the portal served the bytes that were already pinned.
     changed: bool
+    # Whether the saved metadata record was created or rewritten.
+    metadata_changed: bool = False
 
 
 def raw_path(root: Path, portal: str, dataset_id: str, extension: str) -> Path:
@@ -60,6 +62,9 @@ def fetch(
     pointer = dvc.pointer_path(raw)
     before = pointer.read_text(encoding="utf-8") if pointer.exists() else None
     pinned = dvc.checksum(raw) if before else None
+    record = metadata.path(root, portal_name, dataset_id)
+    record_before = metadata.text(record)
+    metadata_changed = False
     started = time.time_ns()
     try:
         state = _download_valid(root, connector, dataset_id, plan, raw)
@@ -69,6 +74,10 @@ def fetch(
                 f"Dataset '{ref}' on the portal no longer matches the pinned version "
                 f"(checksum {expect_checksum})."
             )
+        if not expect_checksum:
+            # A restore rebuilds what a commit recorded, so it keeps that commit's record.
+            progress.step(f"Reading the portal's description of {ref}")
+            metadata_changed = metadata.capture(record, connector, dataset_id)
         retrieved = datetime.now(UTC)
         if before and found == pinned:
             # The same version keeps the terms it was first retrieved under.
@@ -99,8 +108,15 @@ def fetch(
     except BaseException:
         # Includes Ctrl-C: an interrupted download must not leave an unvalidated pin behind.
         _roll_back(root, raw, before, pinned, started)
+        metadata.restore(record, record_before)
         raise
-    return Fetched(raw=raw, checksum=found, meta=meta, changed=found != pinned)
+    return Fetched(
+        raw=raw,
+        checksum=found,
+        meta=meta,
+        changed=found != pinned,
+        metadata_changed=metadata_changed,
+    )
 
 
 def _download_valid(

@@ -14,7 +14,17 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from infradb import __version__, catalogue, dvc, fetch, progress, readers, settings, tidy
+from infradb import (
+    __version__,
+    catalogue,
+    dvc,
+    fetch,
+    metadata,
+    progress,
+    readers,
+    settings,
+    tidy,
+)
 from infradb.connectors import connector_for
 from infradb.errors import InfradbError
 
@@ -309,6 +319,7 @@ def add(root: Path, ref: str, table: str | None = None) -> str:
     except BaseException:
         save_map(root, datasets)
         dvc.remove(root, fetched.raw)
+        metadata.restore(metadata.path(root, portal, dataset_id), None)
         raise
     return table
 
@@ -317,7 +328,8 @@ class Outcome(BaseModel):
     """What a refresh or a default-set add did for one table or dataset."""
 
     table: str
-    result: str  # such as "unchanged", "same data", "updated", "added" or "failed"
+    # Such as "unchanged", "same data", "metadata updated", "updated", "added" or "failed".
+    result: str
     detail: str = ""
 
 
@@ -341,16 +353,24 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     pinned_text = pointer.read_text(encoding="utf-8")
     pinned = dvc.checksum(raw)
     meta = dvc.meta(raw)
+    record = metadata.path(root, entry.portal, entry.dataset)
+    record_before = metadata.text(record)
     progress.step(f"Asking the portal whether {entry.ref} changed")
-    stamp = connector_for(settings.get_portal(entry.portal)).state(entry.dataset).stamp
+    connector = connector_for(settings.get_portal(entry.portal))
+    stamp = connector.state(entry.dataset).stamp
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
     if stamp is not None and stamp == seen:
+        # A portal can correct a description without touching the data.
+        if metadata.capture(record, connector, entry.dataset):
+            return _metadata_updated(root, table, record, record_before)
         return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
     licence, access = _current_classification(entry, meta)
     fetched = fetch.fetch(
         root, entry.portal, entry.dataset, company=entry.company, licence=licence, access=access
     )
     if not fetched.changed:
+        if fetched.metadata_changed:
+            return _metadata_updated(root, table, record, record_before)
         return Outcome(table=table, result="same data", detail="the portal re-published it")
     datasets = load_map(root)
     save_map(root, {**datasets, table: _entry(root, fetched)})
@@ -364,11 +384,27 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
         else:
             pointer.write_text(pinned_text, encoding="utf-8")
         save_map(root, datasets)
+        metadata.restore(record, record_before)
         build(root)
         raise
     if moved:
         dvc.remove(root, raw)
     return Outcome(table=table, result="updated", detail=f"{fetched.meta['records_count']} records")
+
+
+def _metadata_updated(root: Path, table: str, record: Path, before: str | None) -> Outcome:
+    """Rebuild so the database shows a record that changed while the data did not."""
+    try:
+        build(root)
+    except BaseException:
+        metadata.restore(record, before)
+        build(root)
+        raise
+    return Outcome(
+        table=table,
+        result="metadata updated",
+        detail="the data is the same; its description changed",
+    )
 
 
 def refresh(
@@ -397,7 +433,7 @@ def refresh(
 
 
 def remove(root: Path, table: str) -> None:
-    """Drop a table: its map entry, pointer file, original, tidied file and schema file."""
+    """Drop a table: its map entry, pointer file, original, metadata, tidied and schema files."""
     check_version(root)
     datasets = load_map(root)
     if table not in datasets:
@@ -405,6 +441,7 @@ def remove(root: Path, table: str) -> None:
     entry = datasets.pop(table)
     save_map(root, datasets)
     dvc.remove(root, root / entry.raw)
+    metadata.restore(metadata.path(root, entry.portal, entry.dataset), None)
     tidy_path(root, table).unlink(missing_ok=True)
     schema_path(root, table).unlink(missing_ok=True)
     # DVC leaves the ignore rule of a stage output behind when its stage goes.
