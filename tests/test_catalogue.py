@@ -1,9 +1,11 @@
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
 
 import duckdb
+import pytest
 from typer.testing import CliRunner
 
 from infradb import catalogue, settings
@@ -240,3 +242,93 @@ def test_catalogue_attached_elsewhere_in_this_process_gives_the_same_error(fake_
         holder.close()
     assert result.exit_code == 1
     assert "open in another program" in result.output
+
+
+# The datasets view: every catalogued dataset with its full metadata.
+
+DATASET_COLUMNS = {
+    "portal": "VARCHAR", "dataset_id": "VARCHAR", "ref": "VARCHAR", "title": "VARCHAR",
+    "description": "VARCHAR", "company": "VARCHAR", "sector": "VARCHAR", "licence": "VARCHAR",
+    "access": "VARCHAR", "readable": "BOOLEAN", "formats": "VARCHAR[]", "fields": "VARCHAR[]",
+    "keywords": "VARCHAR[]", "records_count": "BIGINT", "updated": "VARCHAR",
+    "has_geometry": "BOOLEAN", "removed": "BOOLEAN", "archived": "BOOLEAN",
+    "archived_versions": "BIGINT", "last_retrieved": "TIMESTAMP WITH TIME ZONE",
+    "portal_listed_at": "TIMESTAMP WITH TIME ZONE",
+}  # fmt: skip
+
+
+def view_rows(where="true", params=()):
+    con = duckdb.connect(str(settings.catalogue_path()), read_only=True)
+    try:
+        cursor = con.execute(f"SELECT * FROM datasets WHERE {where}", list(params))
+        names = [column[0] for column in cursor.description]
+        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+    finally:
+        con.close()
+
+
+def test_datasets_view_has_one_row_per_entry_with_every_field(fake_ods):
+    run("catalogue", "refresh")
+    con = duckdb.connect(str(settings.catalogue_path()), read_only=True)
+    types = dict(con.execute("SELECT column_name, column_type FROM (DESCRIBE datasets)").fetchall())
+    entries = con.execute("SELECT count(*) FROM entries").fetchone()[0]
+    con.close()
+    assert types == DATASET_COLUMNS
+    assert len(view_rows()) == entries == 5
+
+
+def test_datasets_view_matches_the_catalogue_entry(fake_ods):
+    run("catalogue", "refresh")
+    expected = catalogue.get("ukpn/ukpn-local-authorities").entry
+    [row] = view_rows("ref = ?", ["ukpn/ukpn-local-authorities"])
+    for field, value in expected.model_dump().items():
+        assert row[field] == value, field
+    assert row["fields"] and row["keywords"] is not None
+
+
+def test_datasets_view_counts_archived_versions(fake_ods):
+    run("catalogue", "refresh")
+    for checksum, day in (("aaa", 1), ("bbb", 3)):
+        catalogue.record_version(
+            "ukpn", "ukpn-local-authorities", checksum, "parquet", 1,
+            datetime(2026, 11, day, tzinfo=UTC), None,
+        )  # fmt: skip
+    [fetched] = view_rows("ref = ?", ["ukpn/ukpn-local-authorities"])
+    assert fetched["archived"] is True
+    assert fetched["archived_versions"] == 2
+    assert fetched["last_retrieved"] == datetime(2026, 11, 3, tzinfo=UTC)
+    [unfetched] = view_rows("ref = ?", ["ukpn/ukpn-smart-meter-installation-volumes"])
+    assert unfetched["archived"] is False
+    assert unfetched["archived_versions"] == 0
+    assert unfetched["last_retrieved"] is None
+
+
+def test_datasets_view_keeps_removed_datasets_and_portal_listing_time(fake_ods):
+    run("catalogue", "refresh")
+    del fake_ods["ukpn"].datasets["ukpn-local-authorities"]
+    run("catalogue", "refresh")
+    [row] = view_rows("ref = ?", ["ukpn/ukpn-local-authorities"])
+    assert row["removed"] is True
+    [listing] = catalogue.listings("ukpn")
+    assert row["portal_listed_at"] == listing.listed_at
+
+
+@pytest.mark.skipif(
+    not os.environ.get("INFRADB_DUCKDB15_PYTHON"),
+    reason="Set INFRADB_DUCKDB15_PYTHON to a Python with DuckDB 1.5 installed to run this check.",
+)
+def test_duckdb_1_5_can_read_the_datasets_view(fake_ods):
+    run("catalogue", "refresh")
+    path = settings.catalogue_path()
+    result = subprocess.run(
+        [os.environ["INFRADB_DUCKDB15_PYTHON"], "-c",
+         "import duckdb, sys\n"
+         "con = duckdb.connect(sys.argv[1], read_only=True)\n"
+         "print(duckdb.__version__, con.execute('SELECT count(*) FROM datasets').fetchone()[0])",
+         str(path)],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    version, count = result.stdout.split()
+    assert version.startswith("1.5")
+    assert int(count) == 5

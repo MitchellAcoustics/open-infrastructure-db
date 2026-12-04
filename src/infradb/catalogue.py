@@ -30,6 +30,36 @@ CREATE TABLE IF NOT EXISTS archive (
     records_count BIGINT, retrieved TIMESTAMPTZ, stamp_seen VARCHAR,
     PRIMARY KEY (portal, dataset_id, checksum)
 );
+CREATE OR REPLACE VIEW datasets AS
+SELECT
+    e.portal,
+    e.dataset_id,
+    e.portal || '/' || e.dataset_id AS ref,
+    e.entry->>'title' AS title,
+    e.entry->>'description' AS description,
+    e.company,
+    e.sector,
+    e.entry->>'licence' AS licence,
+    e.entry->>'access' AS access,
+    CAST(e.entry->>'readable' AS BOOLEAN) AS readable,
+    CAST(e.entry->'formats' AS VARCHAR[]) AS formats,
+    CAST(e.entry->'fields' AS VARCHAR[]) AS fields,
+    CAST(e.entry->'keywords' AS VARCHAR[]) AS keywords,
+    CAST(e.entry->>'records_count' AS BIGINT) AS records_count,
+    e.entry->>'updated' AS updated,
+    CAST(e.entry->>'has_geometry' AS BOOLEAN) AS has_geometry,
+    e.removed,
+    coalesce(a.versions, 0) > 0 AS archived,
+    coalesce(a.versions, 0) AS archived_versions,
+    a.last_retrieved,
+    l.listed_at AS portal_listed_at
+FROM entries e
+LEFT JOIN (
+    SELECT portal, dataset_id, count(*) AS versions, max(retrieved) AS last_retrieved
+    FROM archive GROUP BY portal, dataset_id
+) a ON a.portal = e.portal AND a.dataset_id = e.dataset_id
+LEFT JOIN listings l ON l.portal = e.portal
+ORDER BY e.portal, e.dataset_id;
 """
 
 
