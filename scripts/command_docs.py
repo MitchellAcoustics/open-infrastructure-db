@@ -1,7 +1,7 @@
 """Writes the command reference from the CLI's own help text.
 
     uv run python scripts/command_docs.py          # rewrite docs/commands.md and the README table
-    uv run python scripts/command_docs.py --check  # exit 1 if either is out of date (run in CI)
+    uv run python scripts/command_docs.py --check  # exit 1 if either is out of date (the tests do)
 
 The text comes from the help strings in `src/infradb/cli.py`, so edit those, then rerun this.
 """
