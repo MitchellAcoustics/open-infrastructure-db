@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
 import duckdb
 from pydantic import BaseModel
 
-from infradb import progress, settings
+from infradb import progress, readers, settings
 from infradb.connectors import connector_for
 from infradb.connectors.base import CatalogueEntry
 from infradb.errors import InfradbError
@@ -57,16 +59,139 @@ class Found(BaseModel):
     versions: list[Version]
 
 
+class CatalogueInUse(InfradbError):
+    """Another program holds the catalogue file open."""
+
+
+def _in_use(path: Path, exc: duckdb.Error) -> CatalogueInUse | None:
+    """The error to show when `exc` means another connection holds the file, else None."""
+    message = str(exc)
+    other_process = isinstance(exc, duckdb.IOException) and "Could not set lock" in message
+    same_process = isinstance(exc, duckdb.ResourceInUseException)
+    if not (other_process or same_process):
+        return None
+    holder = re.search(r"Conflicting lock is held in (.+?) \(PID (\d+)\)", message)
+    by = f" ({holder.group(1)}, PID {holder.group(2)})" if holder else ""
+    return CatalogueInUse(
+        f"The catalogue at {path} is open in another program{by}. Detach it there "
+        "(DETACH catalogue;) or close that connection, then run this again."
+    )
+
+
+def _version(tag: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", tag))
+
+
+def _storage_version(path: Path) -> str:
+    con = duckdb.connect()
+    try:
+        con.execute(f"ATTACH {readers.literal(str(path))} AS f (READ_ONLY)")
+        [(tag,)] = con.execute(
+            "SELECT tags['storage_version'] FROM duckdb_databases() WHERE database_name = 'f'"
+        ).fetchall()
+        return tag
+    finally:
+        con.close()
+
+
+def _copy_database(con: duckdb.DuckDBPyConnection) -> None:
+    con.execute("COPY FROM DATABASE old TO new")
+
+
+def _table_counts(con: duckdb.DuckDBPyConnection, database: str) -> dict[str, int]:
+    names = [
+        name
+        for (name,) in con.execute(
+            "SELECT table_name FROM duckdb_tables() WHERE database_name = ? ORDER BY table_name",
+            [database],
+        ).fetchall()
+    ]
+    return {
+        name: con.execute(f"SELECT count(*) FROM {database}.{readers.identifier(name)}").fetchall()[
+            0
+        ][0]
+        for name in names
+    }
+
+
+def _convert(path: Path) -> None:
+    """Rewrite a catalogue in the format DuckDB 1.5 tools can open, keeping every row.
+
+    The archive table records what this machine holds, which no refresh can rebuild, so the
+    original is only replaced by a complete, checked copy.
+    """
+    partial = path.with_name(path.name + ".partial")
+    wal = path.with_name(path.name + ".wal")
+    for leftover in (partial, partial.with_name(partial.name + ".wal")):
+        leftover.unlink(missing_ok=True)
+    con = duckdb.connect()
+    try:
+        con.execute(f"ATTACH {readers.literal(str(path))} AS old")
+        # Fold any pending write-ahead log into the original, or it would be left beside a
+        # file it no longer matches.
+        con.execute("CHECKPOINT old")
+        con.execute(
+            f"ATTACH {readers.literal(str(partial))} AS new "
+            f"(STORAGE_VERSION {readers.literal(readers.STORAGE_VERSION)})"
+        )
+        _copy_database(con)
+        before, after = _table_counts(con, "old"), _table_counts(con, "new")
+        con.close()
+        if before != after:
+            lost = sorted(name for name in before if before[name] != after.get(name))
+            raise InfradbError(
+                f"Converting the catalogue at {path} to the DuckDB 1.5 format lost rows from "
+                f"{', '.join(lost)}. The catalogue was left as it was."
+            )
+        if wal.exists():
+            raise InfradbError(
+                f"The catalogue at {path} has an unapplied log ({wal.name}). "
+                "The catalogue was left as it was."
+            )
+        partial.replace(path)
+    finally:
+        con.close()
+        partial.unlink(missing_ok=True)
+
+
+def _prepare(path: Path) -> None:
+    """Create the file in the pinned format, or convert one written in a newer format."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        con = duckdb.connect()
+        try:
+            con.execute(
+                f"ATTACH {readers.literal(str(path))} AS catalogue "
+                f"(STORAGE_VERSION {readers.literal(readers.STORAGE_VERSION)})"
+            )
+        finally:
+            con.close()
+    elif _version(_storage_version(path)) > _version(readers.STORAGE_VERSION):
+        _convert(path)
+
+
 @contextmanager
 def _open() -> Generator[duckdb.DuckDBPyConnection]:
     path = settings.catalogue_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(path))
+    try:
+        _prepare(path)
+        con = duckdb.connect(str(path))
+    except duckdb.Error as exc:
+        if in_use := _in_use(path, exc):
+            raise in_use from exc
+        raise
     try:
         con.execute(SCHEMA)
         yield con
     finally:
         con.close()
+
+
+def prepare() -> Path:
+    """Bring the catalogue file up to date for other DuckDB clients, and return its path."""
+    with _open():
+        pass
+    return settings.catalogue_path()
 
 
 def _search_text(entry: CatalogueEntry) -> str:

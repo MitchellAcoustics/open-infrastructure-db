@@ -9,10 +9,15 @@ import duckdb
 # Opendatasoft CSV exports hold whole geometries in one cell.
 MAX_LINE_SIZE = 1_000_000_000
 
+# DuckDB 2 writes a file format that tools embedding DuckDB 1.x (editors, database browsers)
+# cannot open. Every database file the tool writes uses this older format instead. It is the
+# oldest that keeps the reference system in the geometry type.
+STORAGE_VERSION = "v1.5.0"
 
-def connect(database: str = ":memory:") -> duckdb.DuckDBPyConnection:
+
+def connect(database: str = ":memory:", read_only: bool = False) -> duckdb.DuckDBPyConnection:
     """A DuckDB connection with the spatial extension loaded."""
-    con = duckdb.connect(database)
+    con = duckdb.connect(database, read_only=read_only)
     try:
         con.execute("LOAD spatial")
     except duckdb.Error:

@@ -1,10 +1,14 @@
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime
 
+import duckdb
 from typer.testing import CliRunner
 
-from infradb import catalogue
+from infradb import catalogue, settings
 from infradb.cli import app
+from infradb.connectors.base import CatalogueEntry
 
 runner = CliRunner()
 
@@ -99,3 +103,140 @@ def test_show_of_unknown_dataset_suggests_a_refresh(fake_ods):
     result = run("show", "ukpn/nope")
     assert result.exit_code == 1
     assert "infradb catalogue refresh --portal ukpn" in result.output
+
+
+# The catalogue file format: what DuckDB 1.5 tools can open, and older files converted.
+
+OLD_TABLES = """
+CREATE TABLE entries (
+    portal VARCHAR, dataset_id VARCHAR, company VARCHAR, sector VARCHAR,
+    search_text VARCHAR, entry JSON, removed BOOLEAN DEFAULT false,
+    PRIMARY KEY (portal, dataset_id)
+);
+CREATE TABLE listings (
+    portal VARCHAR PRIMARY KEY, listed_at TIMESTAMPTZ, failed_at TIMESTAMPTZ, error VARCHAR
+);
+CREATE TABLE archive (
+    portal VARCHAR, dataset_id VARCHAR, checksum VARCHAR, format VARCHAR,
+    records_count BIGINT, retrieved TIMESTAMPTZ, stamp_seen VARCHAR,
+    PRIMARY KEY (portal, dataset_id, checksum)
+);
+"""
+OLD_ENTRY = CatalogueEntry(
+    portal="ukpn", dataset_id="old-substations", title="Old substations", access="open",
+    company="UK Power Networks", sector="electricity", fields=["name"], keywords=["grid"],
+)  # fmt: skip
+
+
+def storage_version(path):
+    con = duckdb.connect()
+    try:
+        con.execute(f"ATTACH '{path}' AS f (READ_ONLY)")
+        return con.execute(
+            "SELECT tags['storage_version'] FROM duckdb_databases() WHERE database_name = 'f'"
+        ).fetchone()[0]
+    finally:
+        con.close()
+
+
+def write_old_catalogue(leave_wal=False):
+    """A catalogue file as the previous version wrote it: DuckDB 2 format, no datasets view."""
+    path = settings.catalogue_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = duckdb.connect(str(path))
+    con.execute(OLD_TABLES)
+    if leave_wal:
+        con.execute("PRAGMA disable_checkpoint_on_shutdown")
+        con.execute("SET wal_autocheckpoint = '1TB'")
+    con.execute(
+        "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, false)",
+        ["ukpn", "old-substations", OLD_ENTRY.company, OLD_ENTRY.sector, "old substations",
+         OLD_ENTRY.model_dump_json()],
+    )  # fmt: skip
+    con.execute("INSERT INTO listings VALUES ('ukpn', '2026-11-01 00:00:00+00', NULL, NULL)")
+    for checksum, day in (("aaa", 1), ("bbb", 2)):
+        con.execute(
+            "INSERT INTO archive VALUES ('ukpn', 'old-substations', ?, 'csv', 5, ?, NULL)",
+            [checksum, datetime(2026, 11, day, tzinfo=UTC)],
+        )
+    con.close()
+    assert storage_version(path).startswith("v2")
+    return path
+
+
+def test_new_catalogue_is_written_in_the_duckdb_1_5_format(fake_ods):
+    run("catalogue", "refresh")
+    assert storage_version(settings.catalogue_path()) == "v1.5.0+"
+
+
+def test_catalogue_from_the_previous_version_is_converted_keeping_every_row():
+    path = write_old_catalogue()
+    result = run("search", "substations")
+    assert result.exit_code == 0, result.output
+    assert "ukpn/old-substations" in result.output
+    assert storage_version(path) == "v1.5.0+"
+    con = duckdb.connect(str(path), read_only=True)
+    assert con.execute("SELECT count(*) FROM archive").fetchone()[0] == 2
+    assert con.execute("SELECT count(*) FROM listings").fetchone()[0] == 1
+    con.close()
+    assert not path.with_name(path.name + ".partial").exists()
+
+
+def test_catalogue_left_with_a_pending_wal_converts_and_reopens():
+    path = write_old_catalogue(leave_wal=True)
+    assert path.with_name(path.name + ".wal").exists()
+    assert run("search", "substations").exit_code == 0
+    assert not path.with_name(path.name + ".wal").exists()
+    assert storage_version(path) == "v1.5.0+"
+    assert "ukpn/old-substations" in run("search", "substations").output
+
+
+def test_conversion_that_loses_rows_leaves_the_original_untouched(monkeypatch):
+    path = write_old_catalogue()
+    before = path.read_bytes()
+
+    def lossy_copy(con):
+        con.execute("COPY FROM DATABASE old TO new")
+        con.execute("DELETE FROM new.archive")
+
+    monkeypatch.setattr(catalogue, "_copy_database", lossy_copy)
+    result = run("search", "substations")
+    assert result.exit_code == 1
+    assert "archive" in result.output
+    assert path.read_bytes() == before
+    assert not path.with_name(path.name + ".partial").exists()
+
+
+def test_catalogue_held_open_by_another_program_gives_a_clear_error(fake_ods):
+    run("catalogue", "refresh")
+    path = settings.catalogue_path()
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import duckdb, sys, time\n"
+         f"c = duckdb.connect(); c.execute(\"ATTACH '{path}' AS cat (READ_ONLY)\")\n"
+         "print('ready', flush=True); time.sleep(60)"],
+        stdout=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        assert holder.stdout.readline().strip() == "ready"
+        result = run("catalogue", "refresh")
+    finally:
+        holder.kill()
+        holder.wait()
+    assert result.exit_code == 1
+    assert str(path) in result.output
+    assert "open in another program" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_catalogue_attached_elsewhere_in_this_process_gives_the_same_error(fake_ods):
+    run("catalogue", "refresh")
+    path = settings.catalogue_path()
+    holder = duckdb.connect()
+    holder.execute(f"ATTACH '{path}' AS cat (READ_ONLY)")
+    try:
+        result = run("search", "anything")
+    finally:
+        holder.close()
+    assert result.exit_code == 1
+    assert "open in another program" in result.output
