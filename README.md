@@ -269,20 +269,13 @@ $ uv sync --locked
 $ uv run ruff check && uv run ruff format --check
 $ uv run pyrefly check
 $ uv run pytest              # offline, against local fake portals
-$ uv run python scripts/command_docs.py --check
 $ uv run pytest -m live      # against the real portals; needs keys stored on this machine
 ```
 
 The commands table above and `docs/commands.md` are generated from the help text in
-`src/infradb/cli.py`. Turn on the commit hook once per clone and they are regenerated and
-added to any commit that touches the CLI:
-
-```console
-$ git config core.hooksPath .githooks
-```
-
-Without the hook, run `uv run python scripts/command_docs.py` after changing a command or
-its help, and commit the result. CI fails if they are out of date.
+`src/infradb/cli.py`. After changing a command or its help, run
+`uv run python scripts/command_docs.py` and commit the result. The test suite fails if they
+are out of date.
 
 Releases are published to PyPI by `.github/workflows/release.yml` when a `v*` tag is
 pushed, after the repository owner approves the run in the `pypi` environment.
