@@ -56,7 +56,7 @@ The catalogue file is also written by DuckDB 2.0 in its default format, which Du
 - R6. An existing catalogue file written in the newer format is converted the first time this version opens it, keeping every row of every table.
 - R7. `infradb catalogue attach` prints the catalogue's path and a read-only `ATTACH` statement that can be pasted into any DuckDB client.
 - R8. A Python function returns a DuckDB connection to the current project's database, read-only, with the catalogue attached read-only under a fixed name, so one query can join `datasets` with project tables.
-- R9. When another program holds the catalogue open, any `infradb` command that needs it fails with a message naming the catalogue file and saying to close or detach it in that program, not a DuckDB traceback.
+- R9. When another program holds the catalogue open, any `infradb` command that needs it (including `search` and `show`) fails with a message naming the catalogue file and saying to close or detach it in that program, not a DuckDB traceback.
 
 ### Acceptance Examples
 
@@ -69,7 +69,7 @@ The catalogue file is also written by DuckDB 2.0 in its default format, which Du
 - No `infradb sql` shell command.
 - No change to `infradb search` or `infradb show` output.
 - No copy of the catalogue in the project database, and no "in this project" column in the view. That is a join against `_infradb_tables` once both are attached.
-- Considered and not built: opening the catalogue read-only for commands that only read it, so `search` works while a GUI holds a read-only attach. Most GUI connections hold a write lock anyway, and commands that write (`refresh`, `add`) would still fail. R9's clear error covers both. Revisit if analysts report `search` failing while a GUI is open.
+- Considered and not built: opening the catalogue read-only for commands that only read it, so `search` works while another client holds a read-only attach. Every open applies the schema and recreates the view (KTD1), commands that write (`refresh`, `add`) would still fail, and R9's clear error plus the documented "detach or close first" rule (U3, U5) covers both. Revisit if analysts report `search` failing while a GUI or `infradb.connect()` session is open.
 
 ### Sources
 
@@ -87,9 +87,9 @@ The catalogue file is also written by DuckDB 2.0 in its default format, which Du
 - KTD1. **`datasets` is a view, not a table.** It is defined in the catalogue schema over `entries`, `archive` and `listings`, so it is always current (R4) and needs no refresh logic of its own. It is recreated on every open (`CREATE OR REPLACE VIEW`) so a later version of the tool can change its columns. Governs R1–R4.
 - KTD2. **List fields are DuckDB lists.** `formats`, `fields` and `keywords` are `VARCHAR[]`, so they can be filtered with list functions. DBeaver shows a list column as text, so nothing is lost for GUI browsing. The portal's `updated` stamp stays text as published, because portals format it differently.
 - KTD3. **One storage version for every database the tool writes.** `STORAGE_VERSION` moves from `project.py` to a shared home that both `project.py` and `catalogue.py` use, so the catalogue and project database cannot drift apart. Governs R5.
-- KTD4. **Convert a newer-format catalogue by copy and swap.** On open, a file whose storage version is newer than KTD3's is copied with `COPY FROM DATABASE` into a sibling `.partial` file written in the pinned version. The row count of every table is checked against the original, and the copy then replaces the original, following `write_database`'s partial-then-replace pattern in `src/infradb/project.py`. A failed or mismatched copy leaves the original untouched and raises an `InfradbError`. The archive table records local history that a refresh cannot regenerate, so the file is never discarded. Governs R6.
-- KTD5. **`infradb catalogue attach` prints, never connects.** It prints the path and `ATTACH '<path>' AS catalogue (READ_ONLY);`, with the path SQL-quoted by `readers.literal`. Printing works with every client and needs no running process. Governs R7.
-- KTD6. **`infradb.connect()` opens the project database itself, read-only, as the main database.** Project tables keep their plain names and the catalogue is reached as `catalogue.datasets`. The spatial extension is loaded as `readers.connect` loads it, so geometry columns work. The project is found from a path argument or by `project.find_root` from the working directory. Governs R8.
+- KTD4. **Convert a newer-format catalogue by copy and swap.** On open, a file whose storage version is newer than KTD3's is attached read-write and checkpointed, so any pending `.wal` is folded into it, then copied with `COPY FROM DATABASE` into a sibling `.partial` file written in the pinned version. A `.wal` left beside the original would no longer match the swapped-in file and would make every later open fail, so the swap refuses to run while one remains. The row count of every table is checked against the original, and the copy then replaces the original, following `write_database`'s partial-then-replace pattern in `src/infradb/project.py`. A failed or mismatched copy leaves the original untouched and raises an `InfradbError`. The archive table records local history that a refresh cannot regenerate, so the file is never discarded. Governs R6.
+- KTD5. **`infradb catalogue attach` prepares the file, then prints; it never holds the catalogue open.** It opens and closes the catalogue once through `catalogue._open`, so the file is created or converted and the view exists before any other client sees it. It then prints the path and `ATTACH '<path>' AS catalogue (READ_ONLY);`, with the path SQL-quoted by `readers.literal`. Printing works with every client and needs no running process. Governs R5, R7.
+- KTD6. **`infradb.connect()` prepares the catalogue through `catalogue._open`, then opens the project database itself, read-only, as the main database.** The `_open` pass gives it the same conversion, view and R9 lock error as every other command. Project tables keep their plain names and the catalogue is reached as `catalogue.datasets`. The spatial extension is loaded as `readers.connect` loads it, so geometry columns work. The project is found from a path argument or by `project.find_root` from the working directory. Governs R8.
 - KTD7. **Lock conflicts become an `InfradbError` at the single place the catalogue is opened (`catalogue._open`).** The existing CLI handler then prints it as one line. Governs R9.
 
 ### High-Level Technical Design
@@ -135,13 +135,14 @@ flowchart TB
 - **Files:** `src/infradb/catalogue.py`, `src/infradb/project.py`, `src/infradb/readers.py` (or another shared home for the constant), `tests/test_catalogue.py`.
 - **Approach:**
   1. Move `STORAGE_VERSION` to a shared module and import it in `project.write_database`.
-  2. In `catalogue._open`, create a missing file through `ATTACH ... (STORAGE_VERSION ...)`, convert a newer existing file per KTD4, then open as today.
+  2. In `catalogue._open`, create a missing file through `ATTACH ... (STORAGE_VERSION ...)`, convert a newer existing file per KTD4 (read-write attach and `CHECKPOINT` before the copy, no `.wal` left before the swap), then open as today.
   3. Catch DuckDB's lock-conflict error in `_open` and raise `InfradbError` per R9.
 - **Patterns to follow:** `project.write_database` for the partial-file-then-replace swap and `STORAGE_VERSION` use.
 - **Test scenarios:**
   - After `catalogue refresh` on a fresh machine, the catalogue file reports storage version 1.5.
   - Covers AE2. A catalogue file built with DuckDB 2.0's default format, holding entries, a listing and two archive rows, is opened by `infradb search`. It now reports 1.5 and holds the same rows, and `search` shows the dataset as archived.
   - Covers AE3. While a separate Python process holds the catalogue attached, `infradb catalogue refresh` exits with status 1 and an error that names the catalogue path. Use a subprocess, because two connections in the same process share one DuckDB instance and never conflict.
+  - A v2 catalogue file left with a pending `.wal` (a process killed mid-write) converts, the `.wal` is gone, and the file reopens with the rows the WAL held.
   - When the copy's row counts do not match the original (for example, by forcing a table to be skipped), the original file is unchanged, no `.partial` file is left behind, and the command fails with an `InfradbError`.
 - **Verification:** The catalogue tests pass and the existing catalogue, command and end-to-end tests still pass unchanged.
 
@@ -168,21 +169,22 @@ flowchart TB
 - **Requirements:** R7. KTD5.
 - **Dependencies:** U1.
 - **Files:** `src/infradb/cli.py`, `docs/commands.md` (regenerated by `scripts/command_docs.py`), `tests/test_catalogue.py`.
-- **Approach:** Add a command to the existing `catalogue` group. It prints the catalogue path, then the `ATTACH` statement, then one line saying to detach it or close the connection before running `infradb` commands that change the catalogue.
+- **Approach:** Add a command to the existing `catalogue` group. It opens and closes the catalogue through `catalogue._open` per KTD5, then prints the catalogue path, the `ATTACH` statement, and one line saying that while any client holds the catalogue, every `infradb` command that uses it fails until that client detaches or closes its connection. When the catalogue holds no entries, it also prints the existing hint to run `infradb catalogue refresh`.
 - **Patterns to follow:** `catalogue_refresh` in `src/infradb/cli.py` for the group command shape.
 - **Test scenarios:**
   - With `INFRADB_HOME` set, the output contains the catalogue path and an `ATTACH` statement that names that path and `READ_ONLY`.
   - Running the printed statement in a fresh DuckDB connection and selecting from `catalogue.datasets` works after a refresh.
   - A path containing a single quote is quoted so the statement still runs.
+  - Starting from a DuckDB 2.0-format catalogue with no `datasets` view, `catalogue attach` leaves the file at storage version 1.5 with the view present, and the printed statement then works.
 - **Verification:** The command reference test passes after regenerating `docs/commands.md`.
 
 ### U4. Add `infradb.connect()`
 
 - **Goal:** Python users get the project database and the catalogue in one connection.
 - **Requirements:** R8. KTD6.
-- **Dependencies:** U2.
+- **Dependencies:** U1, U2.
 - **Files:** `src/infradb/__init__.py`, a new or existing module for the function, `tests/test_commands.py` or a new `tests/test_connect.py`.
-- **Approach:** Open the project's `infrastructure.duckdb` read-only, load spatial, and attach the catalogue read-only as `catalogue`. Outside a project with no path given, raise the existing `ProjectError` from `find_root`. When the project database has not been built yet, raise an error that says to run `infradb build`.
+- **Approach:** Open and close the catalogue through `catalogue._open` per KTD6, then open the project's `infrastructure.duckdb` read-only, load spatial, and attach the catalogue read-only as `catalogue`. Outside a project with no path given, raise the existing `ProjectError` from `find_root`. When the project database has not been built yet, raise an error that says to run `infradb build`.
 - **Patterns to follow:** `readers.connect` for loading spatial. The `root` fixture in `tests/test_commands.py` for a built project against the fake portals.
 - **Test scenarios:**
   - In a project with one added dataset, a query joining `_infradb_tables` to `catalogue.datasets` on portal and dataset returns that dataset's title.
@@ -190,6 +192,7 @@ flowchart TB
   - Writing to the connection fails, because both databases are read-only.
   - Called outside a project, it raises the "not inside an infradb project" error.
   - Called in a project that has not been built, it raises an error naming `infradb build`.
+  - With a DuckDB 2.0-format catalogue on the machine, the returned connection can select from `catalogue.datasets`.
 - **Verification:** The new tests pass and `import infradb` still works without circular-import errors.
 
 ### U5. Document querying the catalogue
@@ -198,7 +201,7 @@ flowchart TB
 - **Requirements:** R7, R8.
 - **Dependencies:** U3, U4.
 - **Files:** `README.md`.
-- **Approach:** Extend the existing query section, beside the project `ATTACH` example. Show `infradb catalogue attach`, a sample query on `catalogue.datasets`, a join to `_infradb_tables`, and the Python function. State that the catalogue, like the database, opens in DuckDB 1.5 or later, and that a client holding it open blocks `infradb` commands that change it.
+- **Approach:** Extend the existing query section, beside the project `ATTACH` example. Show `infradb catalogue attach`, a sample query on `catalogue.datasets`, a join to `_infradb_tables`, and the Python function. State that the catalogue, like the database, opens in DuckDB 1.5 or later, and that while any client holds it open, every `infradb` command that uses it fails. Python users close the `infradb.connect()` connection before running `infradb` commands.
 - **Test expectation:** none -- documentation only.
 - **Verification:** The SQL in the README runs against a refreshed catalogue and a built project.
 
@@ -221,5 +224,6 @@ flowchart TB
 - Every requirement R1–R9 is met and its unit's tests pass.
 - The full offline suite, lint, format and type checks pass.
 - A catalogue file from before this change is converted with no row lost.
+- The Verification Contract's DuckDB 1.5 compatibility gate passes on a freshly refreshed catalogue.
 - `docs/commands.md` matches the CLI help.
 - No abandoned experimental code is left in the diff.
