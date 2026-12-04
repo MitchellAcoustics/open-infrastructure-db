@@ -5,6 +5,7 @@ import pytest
 from infradb import catalogue, dvc, metadata, project
 from infradb.errors import InfradbError
 from tests.data import sites
+from tests.fakeportal import point_feature
 from tests.test_project import query
 
 A = "ukpn-local-authorities"
@@ -128,3 +129,28 @@ def test_record_that_cannot_be_read_fails_the_build_naming_the_file(root):
         InfradbError, match=r"ukpn-local-authorities\.metadata\.json cannot be read"
     ):
         project.build(root)
+
+
+def test_stream_table_takes_its_title_and_column_labels_from_the_layer(fake_hub, make_project):
+    fake_hub.add_service(
+        "catch",
+        "Sewerage Catchments",
+        [
+            {
+                "features": [point_feature(n) for n in range(3)],
+                "fields": [{"name": "FID", "alias": "Feature number"}, {"name": "NAME"}],
+            }
+        ],
+        source="Anglian Water",
+        tags=["Wastewater"],
+    )
+    catalogue.refresh(["stream"])
+    root = make_project()
+    project.add(root, "stream/catch/0", "areas")
+    labels = {row[2]: (row[0], row[3], row[4]) for row in columns(root) if row[2]}
+    assert labels["FID"] == ("fid", "Feature number", None)
+    assert labels["NAME"] == ("name", None, None)
+    found = comments(root)
+    assert found["fid"] == "Feature number" and found["name"] is None
+    (row,) = query(root, f"SELECT title, publisher, subject FROM {TABLES}")
+    assert row == ("Sewerage Catchments", "Anglian Water", ["Wastewater"])
