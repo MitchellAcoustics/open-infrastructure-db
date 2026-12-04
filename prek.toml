@@ -1,0 +1,45 @@
+# Checks run before each commit. Enable once per clone with: uv run prek install
+minimum_prek_version = "0.6.0"
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "trailing-whitespace" },
+  { id = "end-of-file-fixer" },
+  { id = "mixed-line-ending" },
+  { id = "check-yaml" },
+  { id = "check-toml" },
+  { id = "check-json" },
+  { id = "check-merge-conflict" },
+  { id = "check-case-conflict" },
+  { id = "check-added-large-files" },
+  { id = "detect-private-key" },
+]
+
+# The project's own tools, at the versions pinned in uv.lock.
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "ruff-check"
+name = "ruff check"
+language = "system"
+entry = "uv run ruff check --fix"
+types_or = ["python", "pyi"]
+require_serial = true
+
+[[repos.hooks]]
+id = "ruff-format"
+name = "ruff format"
+language = "system"
+entry = "uv run ruff format"
+types_or = ["python", "pyi"]
+require_serial = true
+
+[[repos.hooks]]
+id = "pyrefly"
+name = "pyrefly check"
+language = "system"
+entry = "uv run pyrefly check"
+types_or = ["python", "pyi"]
+pass_filenames = false
