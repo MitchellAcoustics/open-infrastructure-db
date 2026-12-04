@@ -239,6 +239,20 @@ def test_connect_joins_project_tables_to_the_catalogue(root):
         con.close()
 
 
+def test_connect_again_while_an_earlier_connection_is_open(root):
+    ok("add", f"ukpn/{A}")
+    first = infradb.connect()
+    try:
+        second = infradb.connect()
+        try:
+            query = "SELECT count(*) FROM catalogue.datasets"
+            assert second.execute(query).fetchone() == first.execute(query).fetchone()
+        finally:
+            second.close()
+    finally:
+        first.close()
+
+
 def test_connect_converts_a_catalogue_from_the_previous_version(root):
     ok("add", f"ukpn/{A}")
     settings.catalogue_path().unlink()

@@ -209,6 +209,61 @@ def test_conversion_that_loses_rows_leaves_the_original_untouched(monkeypatch):
     assert not path.with_name(path.name + ".partial").exists()
 
 
+def partial_copies(path):
+    return sorted(path.parent.glob(f"{path.name}.*.partial*"))
+
+
+def test_conversion_keeps_other_infradb_processes_out_until_its_copy_is_in_place(monkeypatch):
+    path = write_old_catalogue()
+    seen = {}
+
+    def copy_while_another_process_starts(con):
+        con.execute("COPY FROM DATABASE old TO new")
+        seen["partials"] = partial_copies(path)
+        seen["other"] = subprocess.run(
+            [sys.executable, "-c", "from infradb import catalogue; catalogue.prepare()"],
+            capture_output=True, text=True,
+        )  # fmt: skip
+
+    monkeypatch.setattr(catalogue, "_copy_database", copy_while_another_process_starts)
+    result = run("search", "substations")
+    assert result.exit_code == 0, result.output
+    assert seen["other"].returncode != 0
+    assert "CatalogueInUse" in seen["other"].stderr
+    assert [p.suffix for p in seen["partials"]].count(".partial") == 1
+    assert partial_copies(path) == []
+    assert storage_version(path) == "v1.5.0+"
+    con = duckdb.connect(str(path), read_only=True)
+    assert con.execute("SELECT count(*) FROM archive").fetchone()[0] == 2
+    con.close()
+
+
+def test_conversion_removes_partial_copies_left_by_an_interrupted_one():
+    path = write_old_catalogue()
+    stale = path.with_name(f"{path.name}.12345-deadbeef.partial")
+    stale.write_bytes(b"not a database")
+    assert run("search", "substations").exit_code == 0
+    assert partial_copies(path) == []
+    assert storage_version(path) == "v1.5.0+"
+
+
+def test_conversion_with_an_unapplied_log_leaves_the_original_untouched(monkeypatch):
+    path = write_old_catalogue()
+    before = path.read_bytes()
+    wal = path.with_name(path.name + ".wal")
+
+    def copy_then_log_appears(con):
+        con.execute("COPY FROM DATABASE old TO new")
+        wal.write_bytes(b"")
+
+    monkeypatch.setattr(catalogue, "_copy_database", copy_then_log_appears)
+    result = run("search", "substations")
+    assert result.exit_code == 1
+    assert "unapplied log" in result.output
+    assert path.read_bytes() == before
+    assert partial_copies(path) == []
+
+
 def test_catalogue_held_open_by_another_program_gives_a_clear_error(fake_ods):
     run("catalogue", "refresh")
     path = settings.catalogue_path()

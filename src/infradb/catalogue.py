@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import glob
+import os
 import re
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -112,6 +115,27 @@ def _version(tag: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", tag))
 
 
+def _storage_version(con: duckdb.DuckDBPyConnection, database: str) -> str:
+    [(tag,)] = con.execute(
+        "SELECT tags['storage_version'] FROM duckdb_databases() WHERE database_name = ?",
+        [database],
+    ).fetchall()
+    return tag
+
+
+def _newer_than_pinned(con: duckdb.DuckDBPyConnection, database: str) -> bool:
+    return _version(_storage_version(con, database)) > _version(readers.STORAGE_VERSION)
+
+
+def needs_preparing(con: duckdb.DuckDBPyConnection, database: str) -> bool:
+    """Whether the catalogue attached as `database` must go through `prepare()` first."""
+    has_view = con.execute(
+        "SELECT count(*) FROM duckdb_views() WHERE database_name = ? AND view_name = 'datasets'",
+        [database],
+    ).fetchone()
+    return _newer_than_pinned(con, database) or not (has_view and has_view[0])
+
+
 def _copy_database(con: duckdb.DuckDBPyConnection) -> None:
     con.execute("COPY FROM DATABASE old TO new")
 
@@ -132,19 +156,32 @@ def _table_counts(con: duckdb.DuckDBPyConnection, database: str) -> dict[str, in
     return counts
 
 
+def _swap(con: duckdb.DuckDBPyConnection, partial: Path, path: Path) -> None:
+    try:
+        partial.replace(path)
+    except PermissionError:
+        # Windows cannot replace a file that is still open, so release the original first.
+        con.close()
+        partial.replace(path)
+
+
 def _convert(path: Path) -> None:
     """Rewrite a catalogue in the format DuckDB 1.5 tools can open, keeping every row.
 
     The archive table records what this machine holds, which no refresh can rebuild, so the
-    original is only replaced by a complete, checked copy.
+    original is only replaced by a complete, checked copy. The original stays attached, and so
+    locked against every other infradb process, until its copy has replaced it.
     """
-    partial = path.with_name(path.name + ".partial")
+    partial = path.with_name(f"{path.name}.{os.getpid()}-{uuid.uuid4().hex[:8]}.partial")
     wal = path.with_name(path.name + ".wal")
-    for leftover in (partial, partial.with_name(partial.name + ".wal")):
-        leftover.unlink(missing_ok=True)
     con = duckdb.connect()
     try:
         con.execute(f"ATTACH {readers.literal(str(path))} AS old")
+        if not _newer_than_pinned(con, "old"):
+            return  # another infradb process converted it first
+        # Holding the lock, no other conversion is running, so any partial copy is a leftover.
+        for leftover in path.parent.glob(f"{glob.escape(path.name)}.*.partial*"):
+            leftover.unlink(missing_ok=True)
         # Fold any pending write-ahead log into the original, or it would be left beside a
         # file it no longer matches.
         con.execute("CHECKPOINT old")
@@ -154,7 +191,7 @@ def _convert(path: Path) -> None:
         )
         _copy_database(con)
         before, after = _table_counts(con, "old"), _table_counts(con, "new")
-        con.close()
+        con.execute("DETACH new")
         if before != after:
             lost = sorted(name for name in before if before[name] != after.get(name))
             raise InfradbError(
@@ -166,10 +203,17 @@ def _convert(path: Path) -> None:
                 f"The catalogue at {path} has an unapplied log ({wal.name}). "
                 "The catalogue was left as it was."
             )
-        partial.replace(path)
+        try:
+            _swap(con, partial, path)
+        except OSError as exc:
+            raise InfradbError(
+                f"Could not replace the catalogue at {path} with its DuckDB 1.5 copy ({exc}). "
+                "The catalogue was left as it was."
+            ) from exc
     finally:
         con.close()
-        partial.unlink(missing_ok=True)
+        for leftover in (partial, partial.with_name(partial.name + ".wal")):
+            leftover.unlink(missing_ok=True)
 
 
 def _connect(path: Path) -> duckdb.DuckDBPyConnection:
@@ -181,11 +225,7 @@ def _connect(path: Path) -> duckdb.DuckDBPyConnection:
         con.execute(
             f"ATTACH {readers.literal(str(path))} AS catalogue{'' if path.exists() else pinned}"
         )
-        [(tag,)] = con.execute(
-            "SELECT tags['storage_version'] FROM duckdb_databases() "
-            "WHERE database_name = 'catalogue'"
-        ).fetchall()
-        if _version(tag) > _version(readers.STORAGE_VERSION):
+        if _newer_than_pinned(con, "catalogue"):
             con.close()
             _convert(path)
             con = duckdb.connect()

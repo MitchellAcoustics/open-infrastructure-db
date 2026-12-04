@@ -6,7 +6,7 @@ from pathlib import Path
 
 import duckdb
 
-from infradb import catalogue, project, readers
+from infradb import catalogue, project, readers, settings
 
 
 def connect(root: Path | str | None = None) -> duckdb.DuckDBPyConnection:
@@ -21,13 +21,27 @@ def connect(root: Path | str | None = None) -> duckdb.DuckDBPyConnection:
     database = found / project.DATABASE
     if not database.exists():
         raise project.ProjectError(f"{found} has no database yet. Build it with: infradb build")
-    path = catalogue.prepare()
+    path = settings.catalogue_path()
+    if not path.exists():
+        catalogue.prepare()
+    attach = f"ATTACH {readers.literal(str(path))} AS catalogue (READ_ONLY)"
     con = readers.connect(str(database), read_only=True)
     try:
-        con.execute(f"ATTACH {readers.literal(str(path))} AS catalogue (READ_ONLY)")
-    except duckdb.Error as exc:
+        # Connections to the same database in one process share it, attachments included.
+        attached = con.execute(
+            "SELECT count(*) FROM duckdb_databases() WHERE database_name = 'catalogue'"
+        ).fetchone()
+        if not (attached and attached[0]):
+            con.execute(attach)
+        # Preparing opens the file for writing, so skip it when the file is already current:
+        # other read-only connections, including earlier ones from here, can then stay open.
+        if catalogue.needs_preparing(con, "catalogue"):
+            con.execute("DETACH catalogue")
+            catalogue.prepare()
+            con.execute(attach)
+    except BaseException as exc:
         con.close()
-        if in_use_error := catalogue.in_use(path, exc):
+        if isinstance(exc, duckdb.Error) and (in_use_error := catalogue.in_use(path, exc)):
             raise in_use_error from exc
         raise
     return con
