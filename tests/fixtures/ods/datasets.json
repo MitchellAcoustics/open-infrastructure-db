@@ -1,0 +1,722 @@
+{
+ "ukpn": [
+  {
+   "visibility": "domain",
+   "fields": [
+    {
+     "name": "geo_point_2d",
+     "description": null,
+     "label": "Geo Point",
+     "type": "geo_point_2d"
+    },
+    {
+     "name": "geo_shape",
+     "description": null,
+     "label": "Geo Shape",
+     "type": "geo_shape"
+    },
+    {
+     "name": "lad24cd",
+     "description": null,
+     "label": "LAD24CD",
+     "type": "text"
+    },
+    {
+     "name": "lad24nm",
+     "description": null,
+     "label": "LAD24NM",
+     "type": "text"
+    },
+    {
+     "name": "lad24nmw",
+     "description": null,
+     "label": "LAD24NMW",
+     "type": "text"
+    },
+    {
+     "name": "cty23cd",
+     "description": null,
+     "label": "CTY23CD",
+     "type": "text"
+    },
+    {
+     "name": "cty23nm",
+     "description": null,
+     "label": "CTY23NM",
+     "type": "text"
+    },
+    {
+     "name": "rgn23cd",
+     "description": null,
+     "label": "RGN23CD",
+     "type": "text"
+    },
+    {
+     "name": "rgn23nm",
+     "description": null,
+     "label": "RGN23NM",
+     "type": "text"
+    },
+    {
+     "name": "name",
+     "description": null,
+     "label": "Name",
+     "type": "text"
+    },
+    {
+     "name": "code",
+     "description": null,
+     "label": "Code",
+     "type": "text"
+    },
+    {
+     "name": "council_type",
+     "description": null,
+     "label": "Council Type",
+     "type": "text"
+    }
+   ],
+   "dataset_id": "ukpn-local-authorities",
+   "dataset_uid": "da_56oevp",
+   "has_records": true,
+   "features": [
+    "analyze",
+    "geo"
+   ],
+   "data_visible": true,
+   "metas": {
+    "default": {
+     "title": "Local Authorities and County Councils within UK Power Networks licence areas",
+     "description": "<h2>Introduction</h2>\n<p>Shapefile showing local authority boundaries within the UK\nPower Networks area (across all licence areas). District/Borough councils, Unitary Authorities, and County Councils are shown.</p>\n<h2>Methodological Approach</h2>\n<ul>\n<li>Data Extraction: Static shapefiles were exported from the Office of National Statistics' website.</li>\n<li>Source:  <a href=\"https://geoportal.",
+     "theme": [
+      "Supporting Information"
+     ],
+     "keyword": null,
+     "license": "CC BY 4.0",
+     "license_url": "https://creativecommons.org/licenses/by/4.0/",
+     "language": "en",
+     "modified": "2025-01-07T14:55:53.533000+00:00",
+     "publisher": "UK Power Networks, Company number 3870728",
+     "references": null,
+     "attributions": null,
+     "update_frequency": "ANNUAL",
+     "bbox": {
+      "type": "Feature",
+      "geometry": {
+       "coordinates": [
+        [
+         [
+          1.7640153598040342,
+          52.98935840371996
+         ],
+         [
+          -1.1407464276999235,
+          52.98935840371996
+         ],
+         [
+          -1.1407464276999235,
+          50.73348990641534
+         ],
+         [
+          1.7640153598040342,
+          50.73348990641534
+         ],
+         [
+          1.7640153598040342,
+          52.98935840371996
+         ]
+        ]
+       ],
+       "type": "Polygon"
+      },
+      "properties": {}
+     },
+     "data_processed": "2025-01-07T14:55:53.533000+00:00",
+     "federated": false,
+     "geographic_reference": null,
+     "geographic_reference_auto": false,
+     "geometry_types": [
+      "MultiPolygon",
+      "Polygon"
+     ],
+     "metadata_languages": [
+      "en"
+     ],
+     "metadata_processed": "2026-09-30T14:32:08.588000+00:00",
+     "modified_updates_on_data_change": true,
+     "modified_updates_on_metadata_change": false,
+     "parent_domain": null,
+     "records_count": 133,
+     "shared_catalog": null,
+     "source_dataset": null,
+     "source_domain": null,
+     "source_domain_address": null,
+     "source_domain_title": null,
+     "territory": null,
+     "timezone": null
+    }
+   }
+  },
+  {
+   "visibility": "domain",
+   "fields": [
+    {
+     "name": "smart",
+     "description": "The number of smart meters",
+     "label": "Smart",
+     "type": "int"
+    },
+    {
+     "name": "not_smart",
+     "description": "The number of analogue meters",
+     "label": "Not_Smart",
+     "type": "int"
+    },
+    {
+     "name": "percentage_smart",
+     "description": "% of total meters which are smart",
+     "label": "Percentage_Smart",
+     "type": "double"
+    },
+    {
+     "name": "geo_shape",
+     "description": null,
+     "label": "geo_shape",
+     "type": "geo_shape"
+    },
+    {
+     "name": "la_district_code",
+     "description": "ladcd ",
+     "label": "LA_District_code",
+     "type": "text"
+    },
+    {
+     "name": "la_district_name",
+     "description": "ladnm",
+     "label": "LA_District_name",
+     "type": "text"
+    },
+    {
+     "name": "geo_point",
+     "description": null,
+     "label": "geo_point",
+     "type": "geo_point_2d"
+    },
+    {
+     "name": "local_authority",
+     "description": "The local authority",
+     "label": "Local Authority",
+     "type": "text"
+    },
+    {
+     "name": "local_authority_code",
+     "description": null,
+     "label": "local_authority_code",
+     "type": "text"
+    },
+    {
+     "name": "local_authority_geo_shape",
+     "description": null,
+     "label": "local_authority_geo_shape",
+     "type": "geo_shape"
+    }
+   ],
+   "dataset_id": "ukpn-smart-meter-installation-volumes",
+   "dataset_uid": "da_hz6q0p",
+   "has_records": true,
+   "features": [
+    "analyze",
+    "geo",
+    "custom_view"
+   ],
+   "data_visible": true,
+   "metas": {
+    "default": {
+     "title": "Smart Meter Installation Volumes",
+     "description": "<div class=\"ods-asset-customview-crosslink\"><p></p></div><h2>Introduction</h2>\n<p class=\"MsoNormal\">A monthly updated snapshot of the number of meters\nconnected by local authority district and by meter category: smart; and not smart (analogue). Specifically, our smart meter definition is:</p><ul style=\"margin-top:0cm\" type=\"disc\">\n<li class=\"MsoListParagraph\" style=\"margin-left:0cm;mso-list:l0 lev",
+     "theme": [
+      "Network Infrastructure"
+     ],
+     "keyword": null,
+     "license": "CC BY 4.0",
+     "license_url": "https://creativecommons.org/licenses/by/4.0/",
+     "language": "en",
+     "modified": "2026-12-01T15:12:56.391000+00:00",
+     "publisher": "UK Power Networks, Company number 3870728",
+     "references": null,
+     "attributions": [
+      "Office for National Statistics licensed under the Open Government Licence v.3.0 Contains OS data \u00a9 Crown copyright and database right [2019-]"
+     ],
+     "update_frequency": "MONTHLY",
+     "bbox": {
+      "type": "Feature",
+      "geometry": {
+       "coordinates": [
+        [
+         [
+          1.7631091922521591,
+          52.98795158509165
+         ],
+         [
+          -1.5228400938212872,
+          52.98795158509165
+         ],
+         [
+          -1.5228400938212872,
+          50.73445026297122
+         ],
+         [
+          1.7631091922521591,
+          50.73445026297122
+         ],
+         [
+          1.7631091922521591,
+          52.98795158509165
+         ]
+        ]
+       ],
+       "type": "Polygon"
+      },
+      "properties": {}
+     },
+     "data_processed": "2026-12-01T15:12:56.391000+00:00",
+     "federated": false,
+     "geographic_reference": null,
+     "geographic_reference_auto": false,
+     "geometry_types": [
+      "MultiPolygon",
+      "Polygon"
+     ],
+     "metadata_languages": [
+      "en"
+     ],
+     "metadata_processed": "2026-12-01T15:12:56.447000+00:00",
+     "modified_updates_on_data_change": true,
+     "modified_updates_on_metadata_change": false,
+     "parent_domain": null,
+     "records_count": 121,
+     "shared_catalog": null,
+     "source_dataset": null,
+     "source_domain": null,
+     "source_domain_address": null,
+     "source_domain_title": null,
+     "territory": null,
+     "timezone": null
+    }
+   }
+  },
+  {
+   "visibility": "domain",
+   "fields": [
+    {
+     "name": "1",
+     "description": null,
+     "label": "1",
+     "type": "text"
+    }
+   ],
+   "dataset_id": "ukpn-rota-load-disconnection",
+   "dataset_uid": "da_8dfg78",
+   "has_records": true,
+   "features": [
+    "custom_view"
+   ],
+   "data_visible": false,
+   "metas": {
+    "default": {
+     "title": "Rota Load Disconnection",
+     "description": "<div class=\"ods-asset-customview-crosslink\"><p></p></div><p>***</p><p>Please note, this dataset has now been archived indefinitely.\u00a0</p><p>If you would like to know your block letter, please visit:\u00a0<a href=\"https://www.powercut105.com/en/find-my-block-letter\" style=\"font-family: sans-serif; font-size: 0.875rem; background-color: rgb(255, 255, 255);\">Find my block letter | UK Power Cut? Call 105 Fo",
+     "theme": [
+      "Supporting Information"
+     ],
+     "keyword": null,
+     "license": "CC BY 4.0",
+     "license_url": "https://creativecommons.org/licenses/by/4.0/",
+     "language": "en",
+     "modified": "2024-11-14T15:42:23.210000+00:00",
+     "publisher": "UK Power Networks, Company number 3870728",
+     "references": null,
+     "attributions": null,
+     "update_frequency": "ANNUAL",
+     "bbox": null,
+     "data_processed": "2024-11-14T15:42:23.210000+00:00",
+     "federated": false,
+     "geographic_reference": null,
+     "geographic_reference_auto": false,
+     "geometry_types": null,
+     "metadata_languages": [
+      "en"
+     ],
+     "metadata_processed": "2026-01-02T09:08:59.964000+00:00",
+     "modified_updates_on_data_change": true,
+     "modified_updates_on_metadata_change": false,
+     "parent_domain": null,
+     "records_count": 0,
+     "shared_catalog": null,
+     "source_dataset": null,
+     "source_domain": null,
+     "source_domain_address": null,
+     "source_domain_title": null,
+     "territory": null,
+     "timezone": null
+    }
+   }
+  }
+ ],
+ "cadent": [
+  {
+   "visibility": "domain",
+   "fields": [
+    {
+     "name": "geo_point_2d",
+     "description": null,
+     "label": "Geo Point",
+     "type": "geo_point_2d"
+    },
+    {
+     "name": "geo_shape",
+     "description": null,
+     "label": "Geo Shape",
+     "type": "geo_shape"
+    },
+    {
+     "name": "type",
+     "description": "Type of pipe within network, e.g. mains, service, riser, national transmission system (NTS), local transmission system (LTS)",
+     "label": "TYPE",
+     "type": "text"
+    },
+    {
+     "name": "pressure",
+     "description": "Operating pressure tier of the pipe measured in barg categorized into LP, MP,IP & HP",
+     "label": "PRESSURE",
+     "type": "text"
+    },
+    {
+     "name": "material",
+     "description": "The physical components that go into the make-up of the particular pipe record or are used for maintenance or other duties for the activities undertaken by the licensee and related parties",
+     "label": "MATERIAL",
+     "type": "text"
+    },
+    {
+     "name": "diameter",
+     "description": "The diameter measurements for the pipe. Depending on the pipe type this may be the nominal, outside or inside diameter of the pipe depending on the pipe material, pressure tier and network (distribution, LTS or NTS)",
+     "label": "DIAMETER",
+     "type": "text"
+    },
+    {
+     "name": "diam_unit",
+     "description": "Unit of measurement for the diameter in inches or millimetres",
+     "label": "DIAM_UNIT",
+     "type": "text"
+    },
+    {
+     "name": "carr_mat",
+     "description": "The material of the existing services and mains (carrier) pipes into which another pipe is inserted. (Excludes transmission (NTS or LTS) pipes)",
+     "label": "CARR_MAT",
+     "type": "text"
+    },
+    {
+     "name": "carr_dia",
+     "description": "The diameter of the existing pipe into which another pipe is inserted, defined as inside diameter non-PE LTS pipes and outside diameter for PE pipes.",
+     "label": "CARR_DIA",
+     "type": "text"
+    },
+    {
+     "name": "carr_di_un",
+     "description": "Unit of measurement for the diameter (in inches or millimetres) of the outer pipe into which a live pipe has been inserted",
+     "label": "CARR_DI_UN",
+     "type": "text"
+    },
+    {
+     "name": "asset_id",
+     "description": "Anonymised unique asset reference \u2013 for data validation use only, not used operationally. Can be used as the primary key for the data asset.",
+     "label": "ASSET_ID",
+     "type": "text"
+    },
+    {
+     "name": "depth",
+     "description": "The minimum value of the all the depth of cover requirements for the pipe asset, recorded in metres",
+     "label": "DEPTH",
+     "type": "text"
+    },
+    {
+     "name": "ag_ind",
+     "description": "Whether or not the particular pipe record has an above ground identifier (true/false)",
+     "label": "AG_IND",
+     "type": "text"
+    },
+    {
+     "name": "inst_date",
+     "description": "Date the particular pipe asset was installed in the location",
+     "label": "INST_DATE",
+     "type": "text"
+    }
+   ],
+   "dataset_id": "la_pipe_infrastructure_south_cambridgeshire_shared",
+   "dataset_uid": "da_kf64pg",
+   "has_records": true,
+   "features": [
+    "geo"
+   ],
+   "data_visible": false,
+   "metas": {
+    "default": {
+     "title": "LA_Pipe_Infrastructure_South_Cambridgeshire_Shared",
+     "description": "<p class=\"\"><span lang=\"EN-US\">This\u00a0</span><span lang=\"EN-US\" style=\"font-family: Calibri, sans-serif; background-image: initial; background-position: initial; background-size: initial; background-repeat: initial; background-attachment: initial; background-origin: initial; background-clip: initial;\">data asset contains </span><span lang=\"EN-US\" style='font-family: \"Times New Roman\", serif; backgro",
+     "theme": [
+      "Local Authority",
+      "Shared"
+     ],
+     "keyword": [
+      "Gas Pipeline",
+      "Gas Pipe",
+      "Pipeline",
+      "Pipe"
+     ],
+     "license": "Cadent Gas Data Sharing Agreement",
+     "license_url": null,
+     "language": "en",
+     "modified": "2026-04-07T09:05:34.709000+00:00",
+     "publisher": "Cadent Gas",
+     "references": null,
+     "attributions": null,
+     "update_frequency": null,
+     "bbox": {
+      "type": "Feature",
+      "geometry": {
+       "coordinates": [
+        [
+         [
+          0.4045554902404547,
+          52.320932848379016
+         ],
+         [
+          -0.24446583352982998,
+          52.320932848379016
+         ],
+         [
+          -0.24446583352982998,
+          52.0402338495478
+         ],
+         [
+          0.4045554902404547,
+          52.0402338495478
+         ],
+         [
+          0.4045554902404547,
+          52.320932848379016
+         ]
+        ]
+       ],
+       "type": "Polygon"
+      },
+      "properties": {}
+     },
+     "data_processed": "2026-04-07T09:05:34.709000+00:00",
+     "federated": false,
+     "geographic_reference": [
+      "world_gb"
+     ],
+     "geographic_reference_auto": false,
+     "geometry_types": [
+      "LineString"
+     ],
+     "metadata_languages": [
+      "en"
+     ],
+     "metadata_processed": "2026-04-07T09:05:34.766000+00:00",
+     "modified_updates_on_data_change": true,
+     "modified_updates_on_metadata_change": true,
+     "parent_domain": null,
+     "records_count": 6743,
+     "shared_catalog": null,
+     "source_dataset": null,
+     "source_domain": null,
+     "source_domain_address": null,
+     "source_domain_title": null,
+     "territory": [
+      "United Kingdom"
+     ],
+     "timezone": "Europe/London"
+    }
+   }
+  },
+  {
+   "visibility": "domain",
+   "fields": [
+    {
+     "name": "geo_point_2d",
+     "description": null,
+     "label": "Geo Point",
+     "type": "geo_point_2d"
+    },
+    {
+     "name": "geo_shape",
+     "description": null,
+     "label": "Geo Shape",
+     "type": "geo_shape"
+    },
+    {
+     "name": "type",
+     "description": "Type of pipe within network, e.g. mains, service, riser, national transmission system (NTS), local transmission system (LTS)",
+     "label": "TYPE",
+     "type": "text"
+    },
+    {
+     "name": "pressure",
+     "description": "Operating pressure tier of the pipe measured in barg categorized into LP, MP,IP & HP",
+     "label": "PRESSURE",
+     "type": "text"
+    },
+    {
+     "name": "material",
+     "description": "The physical components that go into the make-up of the particular pipe record or are used for maintenance or other duties for the activities undertaken by the licensee and related parties",
+     "label": "MATERIAL",
+     "type": "text"
+    },
+    {
+     "name": "diameter",
+     "description": "The diameter measurements for the pipe. Depending on the pipe type this may be the nominal, outside or inside diameter of the pipe depending on the pipe material, pressure tier and network (distribution, LTS or NTS)",
+     "label": "DIAMETER",
+     "type": "text"
+    },
+    {
+     "name": "diam_unit",
+     "description": "Unit of measurement for the diameter in inches or millimetres",
+     "label": "DIAM_UNIT",
+     "type": "text"
+    },
+    {
+     "name": "carr_mat",
+     "description": "The material of the existing services and mains (carrier) pipes into which another pipe is inserted. (Excludes transmission (NTS or LTS) pipes)",
+     "label": "CARR_MAT",
+     "type": "text"
+    },
+    {
+     "name": "carr_dia",
+     "description": "The diameter of the existing pipe into which another pipe is inserted, defined as inside diameter non-PE LTS pipes and outside diameter for PE pipes.",
+     "label": "CARR_DIA",
+     "type": "text"
+    },
+    {
+     "name": "carr_di_un",
+     "description": "Unit of measurement for the diameter (in inches or millimetres) of the outer pipe into which a live pipe has been inserted",
+     "label": "CARR_DI_UN",
+     "type": "text"
+    },
+    {
+     "name": "asset_id",
+     "description": "Anonymised unique asset reference \u2013 for data validation use only, not used operationally. Can be used as the primary key for the data asset.",
+     "label": "ASSET_ID",
+     "type": "text"
+    },
+    {
+     "name": "depth",
+     "description": "The minimum value of the all the depth of cover requirements for the pipe asset, recorded in metres",
+     "label": "DEPTH",
+     "type": "text"
+    },
+    {
+     "name": "ag_ind",
+     "description": "Whether or not the particular pipe record has an above ground identifier (true/false)",
+     "label": "AG_IND",
+     "type": "text"
+    },
+    {
+     "name": "inst_date",
+     "description": "Date the particular pipe asset was installed in the location",
+     "label": "INST_DATE",
+     "type": "text"
+    }
+   ],
+   "dataset_id": "la_pipe_infrastructure_kensington_and_chelsea_open",
+   "dataset_uid": "da_5c2em3",
+   "has_records": true,
+   "features": [
+    "geo"
+   ],
+   "data_visible": true,
+   "metas": {
+    "default": {
+     "title": "LA_Pipe_Infrastructure_Kensington_And_Chelsea_Open",
+     "description": "<p class=\"\"><span lang=\"EN-US\">This\u00a0</span><span lang=\"EN-US\" style=\"font-family: Calibri, sans-serif; background-image: initial; background-position: initial; background-size: initial; background-repeat: initial; background-attachment: initial; background-origin: initial; background-clip: initial;\">data asset contains </span><span lang=\"EN-US\" style='font-family: \"Times New Roman\", serif; backgro",
+     "theme": [
+      "Local Authority",
+      "Open"
+     ],
+     "keyword": [
+      "Gas Pipeline",
+      "Gas Pipe",
+      "Pipeline",
+      "Pipe"
+     ],
+     "license": "Open Government Licence 3.0",
+     "license_url": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+     "language": "en",
+     "modified": "2025-12-12T13:31:28.739000+00:00",
+     "publisher": "Cadent Gas",
+     "references": null,
+     "attributions": null,
+     "update_frequency": null,
+     "bbox": {
+      "type": "Feature",
+      "geometry": {
+       "coordinates": [
+        [
+         [
+          -0.1497463881969452,
+          51.532641761004925
+         ],
+         [
+          -0.2378434594720602,
+          51.532641761004925
+         ],
+         [
+          -0.2378434594720602,
+          51.4771984051913
+         ],
+         [
+          -0.1497463881969452,
+          51.4771984051913
+         ],
+         [
+          -0.1497463881969452,
+          51.532641761004925
+         ]
+        ]
+       ],
+       "type": "Polygon"
+      },
+      "properties": {}
+     },
+     "data_processed": "2025-12-12T13:31:28.739000+00:00",
+     "federated": false,
+     "geographic_reference": [
+      "world_gb"
+     ],
+     "geographic_reference_auto": false,
+     "geometry_types": [
+      "LineString"
+     ],
+     "metadata_languages": [
+      "en"
+     ],
+     "metadata_processed": "2025-12-12T13:31:28.808000+00:00",
+     "modified_updates_on_data_change": true,
+     "modified_updates_on_metadata_change": true,
+     "parent_domain": null,
+     "records_count": 10182,
+     "shared_catalog": null,
+     "source_dataset": null,
+     "source_domain": null,
+     "source_domain_address": null,
+     "source_domain_title": null,
+     "territory": [
+      "United Kingdom"
+     ],
+     "timezone": "Europe/London"
+    }
+   }
+  }
+ ]
+}

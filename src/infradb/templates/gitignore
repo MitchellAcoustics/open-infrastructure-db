@@ -1,0 +1,4 @@
+# The database is rebuilt from the pinned originals by `infradb build`.
+/infrastructure.duckdb
+/infrastructure.duckdb.*
+/.venv/
