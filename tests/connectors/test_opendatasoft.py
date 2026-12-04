@@ -109,3 +109,107 @@ def test_licence_stated_only_in_dublin_core_rights_marks_the_dataset_shared(fake
     assert shared.licence == "SP Energy Networks Shared Data Licence"
     assert shared.access == "Shared"
     assert entries["ukpn-smart-meter-installation-volumes"].access == "not classified by portal"
+
+
+def _described(server, dataset_id, **blocks):
+    """Give a dataset extra metadata blocks, then fetch and map its record."""
+    from infradb import connectors
+
+    server.datasets[dataset_id]["metas"].update(blocks)
+    portal = settings.get_portal("ukpn")
+    record = OpendatasoftConnector(portal).metadata_record(dataset_id)
+    return record, connectors.describe(portal, dataset_id, record)
+
+
+def test_metadata_maps_the_portals_own_fields(fake_ods):
+    server = fake_ods["ukpn"]
+    dataset = server.datasets["ukpn-local-authorities"]
+    dataset["metas"]["default"].update(
+        title="Local Authorities",
+        description="<p>Council <b>areas</b></p>",
+        publisher="UK Power Networks",
+        keyword=["Boundary", "Council"],
+        theme=["Geospatial", "Boundary"],
+        update_frequency="Annually",
+        territory=["England"],
+    )
+    dataset["fields"] = [
+        {"name": "lad24cd", "label": "LAD code", "description": "ONS code", "type": "text"},
+        {"name": "lad24nm", "label": "lad24nm", "description": None, "type": "text"},
+    ]
+    record, info = _described(
+        server,
+        "ukpn-local-authorities",
+        **{
+            "dublin-core": {
+                "subject": ["Council", "Public"],
+                "spatial": "EPN; SPN; LPN",
+                "coverage": ["Somewhere else"],
+                "accrualPeriodicity": "monthly",
+                "issued": "2021-10-06T00:00:00+00:00",
+            },
+            "custom": {"geographic-coverage": "Custom area"},
+        },
+    )
+    assert info.title == "Local Authorities"
+    assert info.description == "<p>Council <b>areas</b></p>"  # as published, markup kept
+    assert info.publisher == "UK Power Networks"
+    assert info.subject == ["Boundary", "Council", "Geospatial", "Public"]
+    assert info.coverage == "EPN; SPN; LPN"
+    assert info.update_frequency == "Annually"
+    assert info.issued == "2021-10-06T00:00:00+00:00"
+    assert info.source_url == f"{server.url}/explore/dataset/ukpn-local-authorities/"
+    assert [c.model_dump() for c in info.columns] == [
+        {"published": "lad24cd", "label": "LAD code", "description": "ONS code", "type": "text"},
+        {"published": "lad24nm", "label": "lad24nm", "description": None, "type": "text"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("blocks", "default", "expected"),
+    [
+        ({"dublin-core": {"coverage": ["North", "South"]}}, {}, "North; South"),
+        ({"custom": {"geographic-coverage": "Custom area"}}, {}, "Custom area"),
+        ({}, {"territory": ["England", "Wales"]}, "England; Wales"),
+        ({}, {}, None),
+    ],
+)
+def test_coverage_falls_back_through_its_sources(fake_ods, blocks, default, expected):
+    server = fake_ods["ukpn"]
+    meta = server.datasets["ukpn-local-authorities"]["metas"]
+    meta.pop("dublin-core", None)
+    meta["default"].pop("territory", None)
+    meta["default"].update(default)
+    _, info = _described(server, "ukpn-local-authorities", **blocks)
+    assert info.coverage == expected
+
+
+def test_update_frequency_falls_back_to_dublin_core(fake_ods):
+    server = fake_ods["ukpn"]
+    server.datasets["ukpn-local-authorities"]["metas"]["default"].pop("update_frequency", None)
+    _, info = _described(
+        server, "ukpn-local-authorities", **{"dublin-core": {"accrualPeriodicity": "quarterly"}}
+    )
+    assert info.update_frequency == "quarterly"
+
+
+def test_saved_record_drops_only_fields_that_change_without_an_edit(fake_ods):
+    server = fake_ods["ukpn"]
+    published = server.datasets["ukpn-local-authorities"]
+    published["metas"]["default"].update(metadata_processed="2025-01-01", modified="2025-01-02")
+    first = connector("ukpn").metadata_record("ukpn-local-authorities")
+    assert "data_visible" not in first
+    for volatile in ("records_count", "data_processed", "metadata_processed", "modified"):
+        assert volatile not in first["metas"]["default"]
+    assert first["metas"]["default"]["title"] == published["metas"]["default"]["title"]
+    assert set(first) == set(published) - {"data_visible"}
+    assert first["fields"] == published["fields"]
+
+    published["metas"]["default"].update(records_count=7, modified="2026-06-06")
+    assert connector("ukpn").metadata_record("ukpn-local-authorities") == first
+
+
+def test_metadata_request_failing_is_a_portal_error(fake_ods):
+    fake_ods["ukpn"].status = 500
+    with pytest.raises(http.PortalError):
+        connector("ukpn").metadata_record("ukpn-local-authorities")

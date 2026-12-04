@@ -12,10 +12,13 @@ from infradb import http, progress
 from infradb.connectors.base import (
     BNG,
     CatalogueEntry,
+    ColumnInfo,
+    DatasetInfo,
     DatasetState,
     FetchPlan,
     FormatError,
     choose_format,
+    text,
 )
 from infradb.settings import UNKNOWN_COMPANY, Portal
 
@@ -25,6 +28,15 @@ CONTENT_URL = "https://www.arcgis.com/sharing/rest/content/items"
 PAGE = 100
 DEFAULT_QUERY_PAGE = 2000
 LISTING_WORKERS = 8
+# Item properties that change as people view an item or its data is edited, not when someone
+# edits the metadata.
+VOLATILE_ITEM = (
+    "numViews", "lastViewed", "numRatings", "avgRating", "numComments", "scoreCompleteness",
+    "size", "modified", "apiToken1ExpirationDate", "apiToken2ExpirationDate",
+)  # fmt: skip
+# A layer's definition is mostly drawing and query settings. These parts describe the data.
+LAYER_KEYS = ("name", "description", "copyrightText", "geometryType")
+FIELD_KEYS = ("name", "alias", "type", "description")
 
 
 def _stamp(milliseconds: Any) -> str | None:
@@ -151,6 +163,24 @@ class ArcgisHubConnector:
     def needs_key(self, dataset_id: str) -> bool:
         return False  # feature services and files are read without the hub's key
 
+    def metadata_record(self, dataset_id: str) -> dict[str, Any]:
+        item_id, _, layer_id = dataset_id.partition("/")
+        props = self._item(item_id)
+        record: dict[str, Any] = {
+            "item": {key: value for key, value in props.items() if key not in VOLATILE_ITEM}
+        }
+        if not layer_id:
+            return record
+        layer = self._service_json(f"{props['url']}/{layer_id}", {"f": "json"})
+        record["layer"] = {key: layer[key] for key in LAYER_KEYS if key in layer}
+        record["layer"]["fields"] = [
+            {key: field[key] for key in FIELD_KEYS if key in field}
+            for field in layer.get("fields") or []
+        ]
+        # An item with several layers titles each dataset with its layer's name.
+        record["layer_count"] = len(self._layers(props["url"]))
+        return record
+
     def fetch_plan(self, dataset_id: str) -> FetchPlan:
         ref = f"{self.portal.name}/{dataset_id}"
         if "/" in dataset_id:
@@ -198,3 +228,35 @@ class ArcgisHubConnector:
                 more = (page.get("properties") or {}).get("exceededTransferLimit")
                 if not features or not more:
                     return
+
+
+def describe(portal: Portal, dataset_id: str, record: dict[str, Any]) -> DatasetInfo:
+    """Map a saved ArcGIS Hub record to the common metadata fields."""
+    item = record.get("item") or {}
+    layer = record.get("layer") or {}
+    title = text(item.get("title"))
+    if title and record.get("layer_count", 0) > 1 and layer.get("name"):
+        title = f"{title} - {layer['name']}"
+    subject: list[str] = []
+    for value in [*(item.get("tags") or []), *(item.get("categories") or [])]:
+        if value not in (None, "") and str(value) not in subject:
+            subject.append(str(value))
+    return DatasetInfo(
+        title=title,
+        description=text(item.get("description")) or text(item.get("snippet")),
+        publisher=text(item.get("source")) or text(item.get("accessInformation")),
+        subject=subject,
+        issued=_stamp(item.get("created")),
+        source_url=f"{portal.url}/datasets/{dataset_id.partition('/')[0]}",
+        columns=[
+            ColumnInfo(
+                published=field["name"],
+                label=text(field.get("alias")),
+                description=field["description"]
+                if isinstance(field.get("description"), str) and field["description"]
+                else None,
+                type=text(field.get("type")),
+            )
+            for field in layer.get("fields") or []
+        ],
+    )
