@@ -66,7 +66,7 @@ Database
 - R7. Each table column that the portal describes carries that description as a column comment. A column with no description and a label that differs from its published name carries the label. The four provenance columns carry fixed comments, and each table's comment is its dataset title.
 - R8. A table `_infradb_columns` has one row per column of every dataset table: table, column, position, published name, label, description, portal type and stored type.
 - R9. `_infradb_tables` gains per-dataset columns: title, description, publisher, licence, access, subject, coverage, update frequency, issued date and source link. A value the portal does not publish is null. Licence and access are those of the pinned version (R5).
-- R10. Builds stay reproducible: identical inputs give a byte-identical database file.
+- R10. Builds stay reproducible: identical inputs give the same metadata tables, row for row and in the same order, and the same comments. (A DuckDB file is not byte-identical between builds, as the first plan records, so the file's bytes are not compared.)
 - R11. A dataset with no saved record builds as today, with null metadata and no portal-derived comments.
 
 ### Acceptance Examples
@@ -211,7 +211,7 @@ Directional only. The tidy stage and its run cache are untouched: metadata is no
   - `_infradb_columns` has exactly one row per column of each dataset table, with positions matching `DESCRIBE` order and stored types matching the table.
   - `_infradb_tables` holds the mapped values of KTD8, with licence and access equal to the pointer file's `meta` block.
   - A table with no metadata file builds with null metadata columns, rows in `_infradb_columns` with null label and description, and comments only on provenance columns. Covers AE4, R11.
-  - Building twice from the same inputs gives byte-identical database files. Covers R10.
+  - Building twice from the same inputs gives the same metadata tables, in the same order, and the same comments. Covers R10.
   - The end-to-end test's join query still passes and a query joining `_infradb_columns` to `_infradb_tables` returns the added dataset's columns.
 - **Verification:** Project and end-to-end tests pass.
 

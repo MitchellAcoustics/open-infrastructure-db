@@ -127,6 +127,7 @@ def test_refresh_after_a_format_change_replaces_the_old_original(root, fake_ods)
     assert "areas: updated (8 records)" in ok("refresh", "areas")
     assert count(root, "areas") == 8
     assert sorted(p.name for p in (root / "data/raw/ukpn").glob(f"{A}*")) == [
+        f"{A}.metadata.json",
         f"{A}.parquet",
         f"{A}.parquet.dvc",
     ]

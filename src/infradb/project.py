@@ -11,6 +11,7 @@ from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
+import duckdb
 import yaml
 from pydantic import BaseModel, ConfigDict
 
@@ -25,12 +26,21 @@ from infradb import (
     settings,
     tidy,
 )
-from infradb.connectors import connector_for
+from infradb.connectors import connector_for, describe
+from infradb.connectors.base import DatasetInfo
 from infradb.errors import InfradbError
 
 MAP_FILE = "infradb.yaml"
 DATABASE = "infrastructure.duckdb"
 TABLE_LIST = "_infradb_tables"
+COLUMN_LIST = "_infradb_columns"
+# What the columns infradb adds to every table hold.
+PROVENANCE_COMMENTS = {
+    "_company": "The company that published the dataset this row came from.",
+    "_portal": "The portal the dataset was retrieved from.",
+    "_dataset": "The dataset's identifier on its portal.",
+    "_retrieved": "When the pinned version of the dataset was retrieved from its portal.",
+}
 _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
@@ -220,14 +230,25 @@ def write_database(root: Path) -> None:
         con.execute("USE built")
         con.execute(
             f"CREATE TABLE {TABLE_LIST} (table_name VARCHAR, company VARCHAR, portal VARCHAR, "
-            "dataset VARCHAR, retrieved TIMESTAMPTZ, checksum VARCHAR, records_count BIGINT)"
+            "dataset VARCHAR, retrieved TIMESTAMPTZ, checksum VARCHAR, records_count BIGINT, "
+            "title VARCHAR, description VARCHAR, publisher VARCHAR, licence VARCHAR, "
+            "access VARCHAR, subject VARCHAR[], coverage VARCHAR, update_frequency VARCHAR, "
+            "issued VARCHAR, source_url VARCHAR)"
+        )
+        con.execute(
+            f"CREATE TABLE {COLUMN_LIST} (table_name VARCHAR, column_name VARCHAR, "
+            "position INTEGER, published_name VARCHAR, label VARCHAR, description VARCHAR, "
+            "portal_type VARCHAR, stored_type VARCHAR)"
         )
         for table, entry in datasets.items():
             name = readers.identifier(check_table_name(table))
             parquet = readers.literal(str(tidy_path(root, table)))
             con.execute(f"CREATE TABLE {name} AS SELECT * FROM read_parquet({parquet})")
+            info = _dataset_info(root, entry)
+            pinned = dvc.meta(root / entry.raw)
             con.execute(
-                f"INSERT INTO {TABLE_LIST} SELECT ?, ?, ?, ?, ?, ?, count(*) FROM {name}",
+                f"INSERT INTO {TABLE_LIST} SELECT ?, ?, ?, ?, ?, ?, count(*), "
+                f"?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM {name}",
                 [
                     table,
                     entry.company,
@@ -235,13 +256,70 @@ def write_database(root: Path) -> None:
                     entry.dataset,
                     entry.retrieved,
                     dvc.checksum(root / entry.raw),
+                    info.title,
+                    info.description,
+                    info.publisher,
+                    pinned.get("licence"),
+                    pinned.get("access"),
+                    info.subject or None,
+                    info.coverage,
+                    info.update_frequency,
+                    info.issued,
+                    info.source_url,
                 ],
             )
+            if info.title:
+                con.execute(f"COMMENT ON TABLE {name} IS {readers.literal(info.title)}")
+            _describe_columns(con, root, table, info)
         con.close()
         partial.replace(target)
     finally:
         con.close()
         partial.unlink(missing_ok=True)
+
+
+def _dataset_info(root: Path, entry: Dataset) -> DatasetInfo:
+    """What the portal says about a dataset. Empty for one pinned before records were saved."""
+    saved = metadata.record(metadata.path(root, entry.portal, entry.dataset))
+    if saved is None:
+        return DatasetInfo()
+    return describe(settings.get_portal(entry.portal), entry.dataset, saved)
+
+
+def _describe_columns(
+    con: duckdb.DuckDBPyConnection, root: Path, table: str, info: DatasetInfo
+) -> None:
+    """List a table's columns in the column list and set each column's comment."""
+    schema = json.loads(schema_path(root, table).read_text(encoding="utf-8"))
+    published = {column["name"]: column["published"] for column in schema["columns"]}
+    portal = {column.published: column for column in info.columns}
+    name = readers.identifier(table)
+    stored = con.execute(f"DESCRIBE {name}").fetchall()
+    for position, (column, stored_type, *_) in enumerate(stored, start=1):
+        described = portal.get(published.get(column, ""))
+        label = described.label if described else None
+        description = PROVENANCE_COMMENTS.get(column) or (
+            described.description if described else None
+        )
+        con.execute(
+            f"INSERT INTO {COLUMN_LIST} VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                table,
+                column,
+                position,
+                published.get(column),
+                label,
+                description,
+                described.type if described else None,
+                stored_type,
+            ],
+        )
+        comment = description or (label if label != published.get(column) else None)
+        if comment:
+            con.execute(
+                f"COMMENT ON COLUMN {name}.{readers.identifier(column)} "
+                f"IS {readers.literal(comment)}"
+            )
 
 
 def ensure_portal_remotes(datasets: dict[str, Dataset]) -> None:
