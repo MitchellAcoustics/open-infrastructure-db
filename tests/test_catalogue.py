@@ -166,6 +166,10 @@ def write_old_catalogue(leave_wal=False):
     return path
 
 
+def partial_copies(path):
+    return sorted(path.parent.glob(f"{path.name}.*.partial*"))
+
+
 def test_new_catalogue_is_written_in_the_duckdb_1_5_format(fake_ods):
     run("catalogue", "refresh")
     assert storage_version(settings.catalogue_path()) == "v1.5.0+"
@@ -181,7 +185,7 @@ def test_catalogue_from_the_previous_version_is_converted_keeping_every_row():
     assert con.execute("SELECT count(*) FROM archive").fetchone()[0] == 2
     assert con.execute("SELECT count(*) FROM listings").fetchone()[0] == 1
     con.close()
-    assert not path.with_name(path.name + ".partial").exists()
+    assert partial_copies(path) == []
 
 
 def test_catalogue_left_with_a_pending_wal_converts_and_reopens():
@@ -206,11 +210,7 @@ def test_conversion_that_loses_rows_leaves_the_original_untouched(monkeypatch):
     assert result.exit_code == 1
     assert "archive" in result.output
     assert path.read_bytes() == before
-    assert not path.with_name(path.name + ".partial").exists()
-
-
-def partial_copies(path):
-    return sorted(path.parent.glob(f"{path.name}.*.partial*"))
+    assert partial_copies(path) == []
 
 
 def test_conversion_keeps_other_infradb_processes_out_until_its_copy_is_in_place(monkeypatch):
