@@ -227,7 +227,7 @@ $ infradb push [OPTIONS]
 
 ## `infradb catalogue`
 
-Refresh the machine-wide catalogue of portal datasets.
+Refresh the machine-wide catalogue of portal datasets, or open it in other tools.
 
 **Usage**:
 
@@ -242,6 +242,7 @@ $ infradb catalogue [OPTIONS] COMMAND [ARGS]...
 **Commands**:
 
 * `refresh`: List every dataset on the covered portals...
+* `attach`: Print the SQL that opens the catalogue,...
 
 ### `infradb catalogue refresh`
 
@@ -256,6 +257,20 @@ $ infradb catalogue refresh [OPTIONS]
 **Options**:
 
 * `--portal <list[str]>`: Only this portal. Repeatable.
+* `--help`: Show this message and exit.
+
+### `infradb catalogue attach`
+
+Print the SQL that opens the catalogue, and its datasets view, in any DuckDB client.
+
+**Usage**:
+
+```console
+$ infradb catalogue attach [OPTIONS]
+```
+
+**Options**:
+
 * `--help`: Show this message and exit.
 
 ## `infradb keys`

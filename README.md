@@ -75,6 +75,48 @@ JOIN infra.ukpn__33kv_overhead_lines l ON ST_DWithin(o.geom, l.geo_shape, 100);
 Attach it read-only from your own analysis database, as above. `infradb build` replaces the
 file, so keep your own tables elsewhere.
 
+### Browsing the catalogue
+
+The catalogue has a `datasets` view with every dataset the covered portals publish, added or
+not, one row each. It holds the title, description, company, sector, licence, access, formats,
+field names, keywords, record count and last update on the portal, plus whether the dataset is
+archived on this machine and whether its portal still lists it. Print the statement that opens
+it:
+
+```console
+$ infradb catalogue attach
+Catalogue: /home/you/.local/share/infradb/catalogue.duckdb
+Run this in DuckDB, DBeaver or any other DuckDB client:
+ATTACH '/home/you/.local/share/infradb/catalogue.duckdb' AS catalogue (READ_ONLY);
+SELECT * FROM catalogue.datasets;
+...
+```
+
+With the project database attached as `infra`, as above, one query can use both:
+
+```sql
+-- Every gas dataset with geometry, and whether this project already has it
+SELECT d.ref, d.title, d.records_count, t.table_name IS NOT NULL AS in_project
+FROM catalogue.datasets d
+LEFT JOIN infra._infradb_tables t ON t.portal = d.portal AND t.dataset = d.dataset_id
+WHERE d.sector = 'gas' AND d.has_geometry AND NOT d.removed;
+```
+
+From Python, `infradb.connect()` opens the project you are in, read-only, with the catalogue
+already attached, so project tables keep their own names:
+
+```python
+import infradb
+
+con = infradb.connect()  # or infradb.connect("path/to/my-analysis")
+con.sql("SELECT ref, title FROM catalogue.datasets WHERE list_contains(keywords, 'grid')").show()
+con.close()
+```
+
+While any client holds the catalogue open, every `infradb` command that uses it fails,
+including `search` and `show`, until that client runs `DETACH catalogue;` or closes its
+connection. Close the `infradb.connect()` connection before running `infradb` commands.
+
 ## Keys
 
 The Opendatasoft portals (`ukpn`, `spen`, `cadent`) return an empty file to anyone without an
@@ -133,6 +175,7 @@ version of your whole dataset collection:** check out any commit, run
 | `infradb restore` | Fetch the exact pinned version of every dataset and rebuild the database. |
 | `infradb push` | Upload the pinned originals to the team's shared location. |
 | `infradb catalogue refresh` | List every dataset on the covered portals into this machine's catalogue. |
+| `infradb catalogue attach` | Print the SQL that opens the catalogue, and its datasets view, in any DuckDB client. |
 | `infradb keys set` | Store an API key for a portal in DVC's user-level config on this machine. |
 | `infradb remote set` | Set where this project's originals are shared, in the committed DVC config. |
 <!-- commands:end -->
@@ -258,9 +301,11 @@ Linux). Set `INFRADB_HOME` to put them elsewhere, for example on a larger disk.
   to EPSG:27700 is done by DuckDB and matched the portal's own EPSG:27700 export to the
   millimetre when tested.
 
-- **The database needs DuckDB 1.5 or later to open.** It is written in the DuckDB 1.5 file
-  format, so tools that embed DuckDB 1.5 can read it as well as DuckDB 2. A tool that embeds
-  an older DuckDB reports that the file was "created with a newer version" and cannot open it.
+- **The database and the catalogue need DuckDB 1.5 or later to open.** Both are written in
+  the DuckDB 1.5 file format, so tools that embed DuckDB 1.5 can read them as well as DuckDB 2.
+  A tool that embeds an older DuckDB reports that the file was "created with a newer version"
+  and cannot open it. A catalogue written by an earlier version of infradb, in the DuckDB 2
+  format, is converted the first time a command opens it.
 
 ## Development
 
