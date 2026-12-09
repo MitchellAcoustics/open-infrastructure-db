@@ -53,6 +53,14 @@ def test_init_search_add_join_refresh_and_restore_in_a_clone(
         "JOIN stream__sewerage_catchments s ON a.site_id = s.fid GROUP BY ALL",
     )
     assert joined == [("UK Power Networks", "Anglian Water", 3)]
+    described = query(
+        root,
+        "SELECT t.title, c.column_name FROM _infradb_columns c JOIN _infradb_tables t "
+        "USING (table_name) WHERE c.table_name = 'stream__sewerage_catchments' "
+        "AND c.published_name IS NOT NULL ORDER BY c.position",
+    )
+    assert [row[0] for row in described] == ["Sewerage Catchments"] * len(described)
+    assert "fid" in [row[1] for row in described]
     git(root, "add", "-A")
     git(root, "commit", "-qm", "first versions")
 

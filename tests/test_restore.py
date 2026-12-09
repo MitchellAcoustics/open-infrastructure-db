@@ -290,3 +290,26 @@ def test_commands_report_sources_and_skips(with_shared, tmp_path, monkeypatch):
     restored = runner.invoke(app, ["restore"])
     assert restored.exit_code == 0
     assert "From this machine's archive: areas, meters, pipes" in restored.output
+
+
+def test_pin_made_before_records_were_saved_restores_from_the_portal_without_one(root, ukpn):
+    for record in (root / "data/raw/ukpn").glob("*.metadata.json"):
+        record.unlink()
+    commit(root)
+    copy = clone(root)
+    empty_archive()
+    result = restore.restore(copy)
+    assert sorted(result.from_portal) == ["areas", "meters"]
+    assert list((copy / "data/raw/ukpn").glob("*.metadata.json")) == []
+    con = readers.connect(str(copy / project.DATABASE))
+    try:
+        described = con.execute(
+            "SELECT title, description FROM _infradb_tables ORDER BY table_name"
+        ).fetchall()
+    finally:
+        con.close()
+    assert described == [(None, None), (None, None)]
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=copy, capture_output=True, text=True
+    )
+    assert status.stdout == ""

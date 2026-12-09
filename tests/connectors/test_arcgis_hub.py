@@ -145,3 +145,95 @@ def test_file_geodatabase_is_catalogued_but_cannot_be_fetched(fake_hub):
     assert entry.formats == ["unsupported: File Geodatabase"]
     with pytest.raises(FormatError, match="stream/gdb.*File Geodatabase.*unsupported"):
         connector().fetch_plan("gdb")
+
+
+def _described(dataset_id):
+    from infradb import connectors
+
+    portal = settings.get_portal("stream")
+    record = connector().metadata_record(dataset_id)
+    return record, connectors.describe(portal, dataset_id, record)
+
+
+def test_metadata_maps_item_and_layer_fields(fake_hub):
+    fake_hub.add_service(
+        "item1",
+        "Storm overflows",
+        [
+            {
+                "name": "Overflows",
+                "fields": [
+                    {"name": "FID", "alias": "FID", "type": "esriFieldTypeOID"},
+                    {"name": "SITE", "alias": "Site name", "type": "esriFieldTypeString",
+                     "description": ""},
+                    {"name": "LVL", "alias": "Level", "type": "esriFieldTypeDouble",
+                     "description": "Metres above datum"},
+                    {"name": "X", "alias": "X", "description": {"value": "odd"}},
+                ],
+            }
+        ],
+        description="<p>Where they <i>are</i></p>",
+        tags=["Sewer", "Overflow"],
+        categories=["/Categories/Wastewater"],
+        source="Anglian Water",
+        created=1732731982000,
+        numViews=5,
+    )  # fmt: skip
+    record, info = _described("item1/0")
+    assert info.title == "Storm overflows"
+    assert info.description == "<p>Where they <i>are</i></p>"
+    assert info.publisher == "Anglian Water"
+    assert info.subject == ["Sewer", "Overflow", "/Categories/Wastewater"]
+    assert info.coverage is None and info.update_frequency is None
+    assert info.issued == "2024-11-27T18:26:22+00:00"
+    assert info.source_url == f"{fake_hub.url}/datasets/item1"
+    assert [(c.published, c.label, c.description, c.type) for c in info.columns] == [
+        ("FID", "FID", None, "esriFieldTypeOID"),
+        ("SITE", "Site name", None, "esriFieldTypeString"),
+        ("LVL", "Level", "Metres above datum", "esriFieldTypeDouble"),
+        ("X", "X", None, None),
+    ]
+    assert "numViews" not in record["item"] and "modified" not in record["item"]
+    assert record["item"]["tags"] == ["Sewer", "Overflow"]
+    assert set(record["layer"]) <= {
+        "name",
+        "description",
+        "copyrightText",
+        "geometryType",
+        "fields",
+    }
+    assert record["layer_count"] == 1
+
+
+def test_metadata_description_falls_back_to_the_snippet(fake_hub):
+    fake_hub.add_service("item1", "Boundaries", [{"name": "Supply"}], accessInformation="AW")
+    _, info = _described("item1/0")
+    assert info.description == "About Boundaries"
+    assert info.publisher == "AW"
+
+
+def test_metadata_title_names_the_layer_of_a_multi_layer_item(fake_hub):
+    fake_hub.add_service("item1", "Boundaries", [{"name": "Supply"}, {"name": "Lookup"}])
+    assert _described("item1/1")[1].title == "Boundaries - Lookup"
+
+
+def test_metadata_of_a_file_item_has_no_columns(fake_hub):
+    fake_hub.add_file("csv1", "Reservoir levels", "CSV", tags=["Reservoir"])
+    record, info = _described("csv1")
+    assert set(record) == {"item"}
+    assert info.title == "Reservoir levels" and info.subject == ["Reservoir"]
+    assert info.columns == []
+
+
+def test_metadata_is_equal_when_only_counters_change(fake_hub):
+    fake_hub.add_service("item1", "Boundaries", [{"name": "Supply"}], numViews=1)
+    first = connector().metadata_record("item1/0")
+    fake_hub.items["item1"]["properties"].update(numViews=99, modified=1999999999000)
+    assert connector().metadata_record("item1/0") == first
+
+
+def test_metadata_request_failing_is_a_portal_error(fake_hub):
+    fake_hub.add_service("item1", "Boundaries", [{"name": "Supply"}])
+    fake_hub.error_code = 503
+    with pytest.raises(http.PortalError):
+        connector().metadata_record("item1/0")

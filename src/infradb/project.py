@@ -11,16 +11,35 @@ from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
+import duckdb
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from infradb import __version__, catalogue, dvc, fetch, progress, readers, settings, tidy
-from infradb.connectors import connector_for
+from infradb import (
+    __version__,
+    catalogue,
+    dvc,
+    fetch,
+    metadata,
+    progress,
+    readers,
+    settings,
+    tidy,
+)
+from infradb.connectors import connector_for, describe
+from infradb.connectors.base import ColumnInfo, DatasetInfo
 from infradb.errors import InfradbError
 
 MAP_FILE = "infradb.yaml"
 DATABASE = "infrastructure.duckdb"
 TABLE_LIST = "_infradb_tables"
+COLUMN_LIST = "_infradb_columns"
+PROVENANCE_COMMENTS = {
+    "_company": "The company that published the dataset this row came from.",
+    "_portal": "The portal the dataset was retrieved from.",
+    "_dataset": "The dataset's identifier on its portal.",
+    "_retrieved": "When the pinned version of the dataset was retrieved from its portal.",
+}
 _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
@@ -205,14 +224,25 @@ def write_database(root: Path) -> None:
         con.execute("USE built")
         con.execute(
             f"CREATE TABLE {TABLE_LIST} (table_name VARCHAR, company VARCHAR, portal VARCHAR, "
-            "dataset VARCHAR, retrieved TIMESTAMPTZ, checksum VARCHAR, records_count BIGINT)"
+            "dataset VARCHAR, retrieved TIMESTAMPTZ, checksum VARCHAR, records_count BIGINT, "
+            "title VARCHAR, description VARCHAR, publisher VARCHAR, licence VARCHAR, "
+            "access VARCHAR, subject VARCHAR[], coverage VARCHAR, update_frequency VARCHAR, "
+            "issued VARCHAR, source_url VARCHAR)"
+        )
+        con.execute(
+            f"CREATE TABLE {COLUMN_LIST} (table_name VARCHAR, column_name VARCHAR, "
+            "position INTEGER, published_name VARCHAR, label VARCHAR, description VARCHAR, "
+            "portal_type VARCHAR, stored_type VARCHAR)"
         )
         for table, entry in datasets.items():
             name = readers.identifier(check_table_name(table))
             parquet = readers.literal(str(tidy_path(root, table)))
             con.execute(f"CREATE TABLE {name} AS SELECT * FROM read_parquet({parquet})")
+            info = _dataset_info(root, entry)
+            pinned = dvc.meta(root / entry.raw)
             con.execute(
-                f"INSERT INTO {TABLE_LIST} SELECT ?, ?, ?, ?, ?, ?, count(*) FROM {name}",
+                f"INSERT INTO {TABLE_LIST} SELECT ?, ?, ?, ?, ?, ?, count(*), "
+                f"?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM {name}",
                 [
                     table,
                     entry.company,
@@ -220,13 +250,68 @@ def write_database(root: Path) -> None:
                     entry.dataset,
                     entry.retrieved,
                     dvc.checksum(root / entry.raw),
+                    info.title,
+                    info.description,
+                    info.publisher,
+                    pinned.get("licence"),
+                    pinned.get("access"),
+                    info.subject or None,
+                    info.coverage,
+                    info.update_frequency,
+                    info.issued,
+                    info.source_url,
                 ],
             )
+            if info.title:
+                con.execute(f"COMMENT ON TABLE {name} IS {readers.literal(info.title)}")
+            _describe_columns(con, root, table, info)
         con.close()
         partial.replace(target)
     finally:
         con.close()
         partial.unlink(missing_ok=True)
+
+
+def _dataset_info(root: Path, entry: Dataset) -> DatasetInfo:
+    """What the portal says about a dataset. Empty for one pinned before records were saved."""
+    saved = metadata.load(metadata.path(root, entry.portal, entry.dataset))
+    if saved is None:
+        return DatasetInfo()
+    return describe(settings.get_portal(entry.portal), entry.dataset, saved)
+
+
+def _describe_columns(
+    con: duckdb.DuckDBPyConnection, root: Path, table: str, info: DatasetInfo
+) -> None:
+    """List a table's columns in the column list and set each column's comment."""
+    schema = json.loads(schema_path(root, table).read_text(encoding="utf-8"))
+    published = {column["name"]: column["published"] for column in schema["columns"]}
+    portal = {column.published: column for column in info.columns}
+    name = readers.identifier(table)
+    stored = con.execute(f"DESCRIBE {name}").fetchall()
+    for position, (column, stored_type, *_) in enumerate(stored, start=1):
+        described = portal.get(published.get(column, "")) or ColumnInfo(published="")
+        label = described.label
+        description = PROVENANCE_COMMENTS.get(column) or described.description
+        con.execute(
+            f"INSERT INTO {COLUMN_LIST} VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                table,
+                column,
+                position,
+                published.get(column),
+                label,
+                description,
+                described.type,
+                stored_type,
+            ],
+        )
+        comment = description or (label if label != published.get(column) else None)
+        if comment:
+            con.execute(
+                f"COMMENT ON COLUMN {name}.{readers.identifier(column)} "
+                f"IS {readers.literal(comment)}"
+            )
 
 
 def ensure_portal_remotes(datasets: dict[str, Dataset]) -> None:
@@ -304,6 +389,7 @@ def add(root: Path, ref: str, table: str | None = None) -> str:
     except BaseException:
         save_map(root, datasets)
         dvc.remove(root, fetched.raw)
+        metadata.path(root, portal, dataset_id).unlink(missing_ok=True)
         raise
     return table
 
@@ -312,7 +398,8 @@ class Outcome(BaseModel):
     """What a refresh or a default-set add did for one table or dataset."""
 
     table: str
-    result: str  # such as "unchanged", "same data", "updated", "added" or "failed"
+    # Such as "unchanged", "same data", "metadata updated", "updated", "added" or "failed".
+    result: str
     detail: str = ""
 
 
@@ -336,16 +423,23 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
     pinned_text = pointer.read_text(encoding="utf-8")
     pinned = dvc.checksum(raw)
     meta = dvc.meta(raw)
+    record_file = metadata.path(root, entry.portal, entry.dataset)
+    record_before = metadata.read_text(record_file)
     progress.step(f"Asking the portal whether {entry.ref} changed")
-    stamp = connector_for(settings.get_portal(entry.portal)).state(entry.dataset).stamp
+    connector = connector_for(settings.get_portal(entry.portal))
+    stamp = connector.state(entry.dataset).stamp
     seen = catalogue.stamp_seen(entry.portal, entry.dataset, pinned) or meta.get("portal_stamp")
     if stamp is not None and stamp == seen:
+        if metadata.capture(record_file, connector, entry.dataset):
+            return _metadata_updated(root, table, record_file, record_before)
         return Outcome(table=table, result="unchanged", detail="the portal has not updated it")
     licence, access = _current_classification(entry, meta)
     fetched = fetch.fetch(
         root, entry.portal, entry.dataset, company=entry.company, licence=licence, access=access
     )
     if not fetched.changed:
+        if fetched.metadata_changed:
+            return _metadata_updated(root, table, record_file, record_before)
         return Outcome(table=table, result="same data", detail="the portal re-published it")
     datasets = load_map(root)
     save_map(root, {**datasets, table: _entry(root, fetched)})
@@ -359,11 +453,27 @@ def _refresh_one(root: Path, table: str, entry: Dataset) -> Outcome:
         else:
             pointer.write_text(pinned_text, encoding="utf-8")
         save_map(root, datasets)
+        metadata.restore(record_file, record_before)
         build(root)
         raise
     if moved:
         dvc.remove(root, raw)
     return Outcome(table=table, result="updated", detail=f"{fetched.meta['records_count']} records")
+
+
+def _metadata_updated(root: Path, table: str, record_file: Path, before: str | None) -> Outcome:
+    """Rebuild so the database shows a record that changed while the data did not."""
+    try:
+        build(root)
+    except BaseException:
+        metadata.restore(record_file, before)
+        build(root)
+        raise
+    return Outcome(
+        table=table,
+        result="metadata updated",
+        detail="the data is the same; its description changed",
+    )
 
 
 def refresh(
@@ -392,7 +502,7 @@ def refresh(
 
 
 def remove(root: Path, table: str) -> None:
-    """Drop a table: its map entry, pointer file, original, tidied file and schema file."""
+    """Drop a table: its map entry, pointer file, original, metadata, tidied and schema files."""
     check_version(root)
     datasets = load_map(root)
     if table not in datasets:
@@ -400,6 +510,7 @@ def remove(root: Path, table: str) -> None:
     entry = datasets.pop(table)
     save_map(root, datasets)
     dvc.remove(root, root / entry.raw)
+    metadata.path(root, entry.portal, entry.dataset).unlink(missing_ok=True)
     tidy_path(root, table).unlink(missing_ok=True)
     schema_path(root, table).unlink(missing_ok=True)
     # DVC leaves the ignore rule of a stage output behind when its stage goes.
